@@ -7,6 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 
 import os
 import subprocess
+import unittest
 
 from openpilot.sunnypilot import get_file_hash
 from openpilot.sunnypilot.models.default_model import MODEL_HASH_PATH, SUPERCOMBO_ONNX_PATH, BIG_MODEL_HASH_PATH, \
@@ -25,6 +26,9 @@ def _get_lfs_oid(path: str) -> str:
 
 
 class TestDefaultModel(OpenpilotTestCase):
+  # this fork does not track the modeld .onnx sources in git (see .gitignore), so the onnx hash can
+  # only be compared on a checkout that fetched them (upstream CI / a device with git lfs pull)
+  @unittest.skipUnless(os.path.isfile(SUPERCOMBO_ONNX_PATH), "modeld .onnx sources are not vendored in this fork")
   def test_compare_onnx_hashes(self):
     fields = _read_model_name_fields()
     supercombo_hash = get_file_hash(SUPERCOMBO_ONNX_PATH)
