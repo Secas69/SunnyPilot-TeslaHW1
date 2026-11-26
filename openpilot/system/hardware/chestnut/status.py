@@ -62,6 +62,9 @@ class ChestnutStatus:
     self.model_loading_seen |= model_loading
     self.model_attempted |= self.model_loading_seen and not model_loading and model_active is not None
     self.model_failed |= not offroad and self.model_attempted and model_active is False and len(detected) > 0
+    if model_active:
+      # a big model that finished loading after the timeout must clear the latch again
+      self.model_failed = False
 
     if not offroad and self.usb_seen and len(devices) != 1:
       self.usb_failed = True

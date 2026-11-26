@@ -312,6 +312,9 @@ def main(demo=False):
       except Exception:
         cloudlog.exception("big model load failed")
       finally:
+        # only now is the USB link free again - the timeout branch deliberately leaves this set so
+        # hardwared keeps its INA/LTSSM reads off the link while the copy-in is still running
+        params.put_bool("ChestnutLoading", False)
         big_model_ready.set()
     threading.Thread(target=load_big, daemon=True).start()
 
@@ -414,7 +417,8 @@ def main(demo=False):
         cloudlog.error(f"big model still loading after {BIG_MODEL_TIMEOUT}s; driving on small model, will adopt big if it finishes")
         params.put_bool("ChestnutModelError", True)
         params.put_bool("ChestnutActive", False)
-        params.put_bool("ChestnutLoading", False)
+        # deliberately not ChestnutLoading: the load thread still owns the USB link and clears the
+        # flag itself when it finishes, so hardwared stays off the link until then
 
     sm.update(0)
     desire = DH.desire

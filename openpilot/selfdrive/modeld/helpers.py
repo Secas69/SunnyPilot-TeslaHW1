@@ -13,15 +13,25 @@ from openpilot.common.hardware.usb import (CHESTNUT_PCIE_READY, CHESTNUT_POWERED
 MODELS_DIR = Path(__file__).resolve().parent / 'models'
 
 
-def _materialize_model(path: str) -> tuple[str, str | None]:
+def _model_exists(path) -> bool:
   """A model may be stored as <path>.chunkmanifest + <path>.chunkNNofNN instead of a plain
-  <path> (see openpilot/common/file_chunker.py and sunnypilot/models/static_provisioning.py).
-  tinygrad's load_pickle needs a real file, so re-assemble the chunks into a temporary one."""
-  if os.path.isfile(path) or not os.path.isfile(get_manifest_path(path)):
+  <path> (see openpilot/common/file_chunker.py and sunnypilot/models/static_provisioning.py)."""
+  return os.path.isfile(path) or os.path.isfile(get_manifest_path(str(path)))
+
+
+def _materialize_model(path: str) -> tuple[str, str | None]:
+  """tinygrad's load_pickle needs a real file, so re-assemble a chunked model into a temporary
+  one. The manifest wins over a plain file, mirroring open_file_chunked()."""
+  if not os.path.isfile(get_manifest_path(path)):
     return path, None
   tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.pkl')
-  with tmp, open_file_chunked(path) as src:
-    shutil.copyfileobj(src, tmp, length=1024 * 1024)
+  try:
+    with tmp, open_file_chunked(path) as src:
+      shutil.copyfileobj(src, tmp, length=1024 * 1024)
+  except Exception:
+    if os.path.exists(tmp.name):
+      os.unlink(tmp.name)
+    raise
   return tmp.name, tmp.name
 
 
@@ -64,6 +74,5 @@ def chestnut_ready(state) -> bool:
   return state.supplyVoltage >= CHESTNUT_POWERED_VOLTAGE and not state.supplyFault and state.pcieLtssm == CHESTNUT_PCIE_READY
 
 def chestnut_compiled() -> bool:
-  path = modeld_pkl_path(chestnut=True)
-  return path.is_file() and all(
-    (MODELS_DIR / f'big_driving_warp_{size}_tinygrad.pkl').is_file() for size in ('1344x760', '1928x1208'))
+  return _model_exists(modeld_pkl_path(chestnut=True)) and all(
+    _model_exists(MODELS_DIR / f'big_driving_warp_{size}_tinygrad.pkl') for size in ('1344x760', '1928x1208'))

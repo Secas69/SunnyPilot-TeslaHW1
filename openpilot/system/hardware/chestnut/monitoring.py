@@ -1,11 +1,18 @@
 import struct
+import time
 
 import usb1
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
 from openpilot.common.hardware.usb import CHESTNUT_USB_PRODUCT, get_usb_state, is_chestnut_usb_id
+
+# Stay off the USB link at most this long for one big model load. modeld clears ChestnutLoading
+# itself when its load thread finishes; this bound only exists so a stuck flag can never starve
+# the chestnutState publisher (status.py would go blind and stop reporting power/PCIe problems).
+MAX_LOAD_SUPPRESSION_S = 300.
 
 
 def read_chestnut_state(handle, gpu_state=None):
@@ -28,6 +35,8 @@ def chestnut_state_thread(end_event):
   pm = messaging.PubMaster(['chestnutState'])
   sm = messaging.SubMaster(['chestnutGpuState'])
   params = Params()
+  loading_since: float | None = None
+  warned = False
   with usb1.USBContext() as context:
     handle = None
     try:
@@ -44,8 +53,16 @@ def chestnut_state_thread(end_event):
           if params.get_bool("ChestnutLoading"):
             # modeld is loading the big model over the same USB link. Interleaving INA/LTSSM reads
             # with that multi-hundred-MB weight copy-in hangs it, so stay off the link meanwhile.
-            end_event.wait(1 / SERVICE_LIST['chestnutState'].frequency)
-            continue
+            loading_since = time.monotonic() if loading_since is None else loading_since
+            if time.monotonic() - loading_since < MAX_LOAD_SUPPRESSION_S:
+              end_event.wait(1 / SERVICE_LIST['chestnutState'].frequency)
+              continue
+            if not warned:
+              cloudlog.warning(f"ChestnutLoading set for {MAX_LOAD_SUPPRESSION_S:.0f}s, resuming chestnut state reads")
+              warned = True
+          else:
+            loading_since = None
+            warned = False
           sm.update(0)
           gpu_valid = sm.alive['chestnutGpuState'] and sm.valid['chestnutGpuState']
           msg = read_chestnut_state(handle, sm['chestnutGpuState'] if gpu_valid else None)

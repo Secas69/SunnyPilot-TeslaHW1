@@ -36,11 +36,18 @@ DEFAULT_MODELS_MANIFEST_URLS = {
 # load_oob() alone succeeds on a pickle compiled by a *different* compile_modeld.py (e.g.
 # upstream's, as served by the public HF manifests) - so also assert the keys this fork's
 # modeld.ModelState actually reads, or an incompatible artifact passes as "ok".
-_LOAD_DRIVING = ("import sys; "
-                  "from openpilot.selfdrive.modeld.helpers import load_oob; "
-                  "j = load_oob(sys.argv[1]); "
-                  "missing = [k for k in ('input_specs', 'output_specs', 'metadata', 'run') if k not in j]; "
-                  "assert not missing, f'incompatible driving pkl, missing keys {missing}'")
+# asserts exactly what this fork's ModelState.__init__ dereferences, not just the top level keys
+_LOAD_DRIVING_CHECK = "; ".join((
+  "missing = [k for k in ('input_specs', 'output_specs', 'metadata', 'run') if k not in j]",
+  "assert not missing, f'incompatible driving pkl, missing keys {missing}'",
+  "assert 'new_img' in j['input_specs'], 'incompatible driving pkl, no new_img input'",
+  "assert 'output_shapes' in j['metadata'] and 'output_slices' in j['metadata']['metadata'], 'incompatible driving pkl, incomplete metadata'",
+  "assert hasattr(j['run'], 'captured'), 'incompatible driving pkl, run is not a captured graph'",
+))
+_DRIVING_PRELUDE = "import sys; from openpilot.selfdrive.modeld.helpers import load_oob; "
+_LOAD_DRIVING = _DRIVING_PRELUDE + "j = load_oob(sys.argv[1]); " + _LOAD_DRIVING_CHECK
+# the big model is compiled for the chestnut, so it has to be loaded with that device selected
+_LOAD_DRIVING_BIG = _DRIVING_PRELUDE + "j = load_oob(sys.argv[1], chestnut=True); " + _LOAD_DRIVING_CHECK
 _LOAD_DM = ("import sys, pickle; from openpilot.common.file_chunker import open_file_chunked; "
             "pickle.load(open_file_chunked(sys.argv[1]))")
 
@@ -154,7 +161,7 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
   targets = [(Path(modeld_pkl_path(False)).name, _LOAD_DRIVING, "small"),
              ("dmonitoring_model_tinygrad.pkl", _LOAD_DM, "dm")]
   if chestnut:
-    targets.append((Path(modeld_pkl_path(True)).name, _LOAD_DRIVING, "big"))
+    targets.append((Path(modeld_pkl_path(True)).name, _LOAD_DRIVING_BIG, "big"))
 
   outcomes: dict[str, str] = {}
   for fname, loader, kind in targets:
@@ -166,9 +173,9 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
     if kind == "big":
       # Never "repair" the chestnut model from the public HF manifest: those artifacts are
       # compiled by upstream's compile_modeld.py, whose pickle lacks keys this fork's modeld
-      # requires (e.g. input_devices) - installing one is exactly how a permanently
-      # unloadable big model ended up on-device. It has to be compiled locally against this
-      # checkout's tinygrad pin (SConscript, needs chestnut linked). The big model is
+      # requires (e.g. matching input_specs/output_specs for this tinygrad pin) - installing one is
+      # how a permanently unloadable big model ended up on-device. It has to be compiled locally
+      # against this checkout's tinygrad pin (SConscript, needs chestnut linked). The big model is
       # optional (modeld falls back to small), so record it rather than failing the update.
       cloudlog.error(f"{pkl_path} missing/incompatible; needs an on-device chestnut compile, not refreshing from manifest")
       outcomes[kind] = "failed"
