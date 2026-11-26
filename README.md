@@ -11,7 +11,7 @@ This project was initially meant to support StarPilot, but due to the time it to
 #### comma UI
 When requested for a custom install URL, use:
 ```
-P6g9YHK6/master
+Secas69/master
 ```
 
 #### SSH
@@ -20,20 +20,58 @@ Generate an SSH key (`ssh-keygen -t ed25519`), add it to GitHub, then on the dev
 SSH into the device (`ssh comma@<device-ip>`) and run:
 ```bash
 cd /data && rm -rf openpilot
-git clone --depth 1 --shallow-submodules --recurse-submodules -b master https://github.com/P6g9YHK6/SunnyPilot-TeslaHW1.git openpilot
+git clone --depth 1 --shallow-submodules --recurse-submodules -b master https://github.com/Secas69/SunnyPilot-TeslaHW1.git openpilot
 cd openpilot
 op setup
 op build -j2 2>&1 | tee /data/build.log
 sudo reboot
 ```
-If AGNOS versions differ, `op fork <N>` updates the OS automatically before reboot. No `fork` after swap? Run `/data/forks/P6g9YHK6_SunnyPilot-TeslaHW1/tools/op.sh fork list`.
+If AGNOS versions differ, `op fork <N>` updates the OS automatically before reboot. No `fork` after swap? Run `/data/forks/Secas69_SunnyPilot-TeslaHW1/tools/op.sh fork list`.
 
+
+## Branches
+
+This fork has exactly two branches:
+
+| Branch | Content |
+|--------|---------|
+| `master` | sunnypilot `master` + the Tesla HW1 changes. Use this on the car. |
+| `dev` | Same as `master` right now. This is where new work lands first; merge `dev` into `master` once it has been driven. |
+
+Both are buildable source branches (`op build` on the device). There are no `*-prebuilt` branches:
+sunnypilot's own `dev`/`staging` branches are generated snapshots with vendored submodules and
+prebuilt binaries, which cannot be used as a base for source changes.
+
+The Tesla HW1 vehicle support itself lives in the `opendbc` submodule, which points at
+[`Secas69/opendbc`](https://github.com/Secas69/opendbc) branch `hw1`
+(`sunnypilot/opendbc` master + the HW1 patch set).
+
+## Updating from sunnypilot
+
+sunnypilot rewrites its own `master` history via CI, so do **not** try to rebase the old fork
+commits - merge a fresh sunnypilot checkout in instead:
+
+```bash
+# in a clone of this fork
+git remote add sp https://github.com/sunnypilot/sunnypilot.git   # or fetch into a local clone
+git fetch sp master
+git checkout dev
+git merge sp/master
+# resolve conflicts in favour of the Tesla HW1 side where they collide,
+# take upstream where it fixed the same thing
+git push origin dev
+git checkout master && git merge dev && git push origin master
+```
+
+After a sunnypilot update, re-check the `opendbc` side as well: if `sunnypilot/opendbc` master moved,
+the `hw1` branch has to be rebased onto it (`git -C opendbc_repo pull --rebase spopendbc master`)
+and the submodule pin in this repository bumped.
 
 ## Upstream Updates
 | Upstream | Branch | Last Commit |
 |----------|--------|-------------|
-| [sunnyhaibin/sunnypilot](https://github.com/sunnyhaibin/sunnypilot) | `master` | `94ed0608e` (2026-08-24) |
-| [sunnyhaibin/opendbc](https://github.com/sunnyhaibin/opendbc) | `master` | `bfe770e38` (2026-08-24) |
+| [sunnypilot/sunnypilot](https://github.com/sunnypilot/sunnypilot) | `master` | `6732fcc52` (2026-11-25) |
+| [sunnypilot/opendbc](https://github.com/sunnypilot/opendbc) | `master` | `b928e4a2c` (2026-11-25) |
 | [xnor-tech/openpilot](https://github.com/xnor-tech/openpilot) | `xnor-dev` | `eae878da2` (2026-04-25) |
 | [xnor-tech/opendbc](https://github.com/xnor-tech/opendbc) | `master-xnor` | `78039539` (2026-04-25) |
 | [xnor-tech/panda](https://github.com/xnor-tech/panda) | `master-xnor` | `56920ec6` (2026-04-11) |
@@ -41,8 +79,8 @@ If AGNOS versions differ, `op fork <N>` updates the OS automatically before rebo
 ## Tesla Documentation
 | File | Purpose |
 |------|---------|
-| [`imports_to_maintain.md`](https://github.com/P6g9YHK6/opendbc/blob/master/opendbc/car/tesla/imports_to_maintain.md) | Tracks all HW1 changes from xnor-tech/StarPilot that must be preserved across upstream merges, with diff commands and merge checklist |
-| [`todo_HW1.md`](https://github.com/P6g9YHK6/opendbc/blob/master/opendbc/car/tesla/todo_HW1.md) | Comprehensive improvement TODO list for Tesla HW1 (AP1) (Model S/X 2014-16) covering missing signals, safety, longitudinal/lateral control, UI, and more |
+| [`imports_to_maintain.md`](https://github.com/Secas69/opendbc/blob/hw1/opendbc/car/tesla/imports_to_maintain.md) | Tracks all HW1 changes from xnor-tech/StarPilot that must be preserved across upstream merges, with diff commands and merge checklist |
+| [`todo_HW1.md`](https://github.com/Secas69/opendbc/blob/hw1/opendbc/car/tesla/todo_HW1.md) | Comprehensive improvement TODO list for Tesla HW1 (AP1) (Model S/X 2014-16) covering missing signals, safety, longitudinal/lateral control, UI, and more |
 
 ## Features
 - **Support for Tesla Legacy:** Yes
