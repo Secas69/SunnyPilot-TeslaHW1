@@ -120,6 +120,7 @@ class Car:
       self.params.put_bool("FirmwareQueryDone", True, block=True)
     else:
       self.CI, self.CP, self.CP_SP = CI, CI.CP, CI.CP_SP
+      assert RI is not None  # created before the first fingerprint attempt
       self.RI = RI
 
     self.CP.alternativeExperience = 0

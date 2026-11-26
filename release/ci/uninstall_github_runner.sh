@@ -19,14 +19,14 @@ USER_GROUPS="comma,gpu,gpio,sudo"
 
 # Function to stop and disable the systemd service
 stop_and_uninstall_service() {
-    cd $GITHUB_BASE_DIR/runner
+    cd "$GITHUB_BASE_DIR/runner"
     sudo ./svc.sh stop
     sudo ./svc.sh uninstall
 }
 
 # Function to remove the systemd service file
 remove_runner() {
-    cd $GITHUB_BASE_DIR/runner
+    cd "$GITHUB_BASE_DIR/runner"
     sudo rm .runner
     sudo su -c './config.sh remove' github-runner
 }
@@ -41,9 +41,9 @@ delete_directories() {
 delete_user() {
     for group in ${USER_GROUPS//,/ }
     do
-       sudo gpasswd -d ${RUNNER_USERNAME} ${group}
+       sudo gpasswd -d "${RUNNER_USERNAME}" "${group}"
     done
-    sudo userdel -r ${RUNNER_USERNAME}
+    sudo userdel -r "${RUNNER_USERNAME}"
 }
 
 # Function to remove sudoers entry

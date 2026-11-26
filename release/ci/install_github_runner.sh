@@ -67,7 +67,7 @@ remount_ro() {
 trap remount_ro EXIT
 
 setup_runner_user() {
-    sudo useradd --comment 'GitHub Runner' --create-home --home-dir ${BASE_DIR} ${RUNNER_USER} --shell /bin/bash -G ${USER_GROUPS} || sudo usermod -aG ${USER_GROUPS} ${RUNNER_USER}
+    sudo useradd --comment 'GitHub Runner' --create-home --home-dir "${BASE_DIR}" "${RUNNER_USER}" --shell /bin/bash -G "${USER_GROUPS}" || sudo usermod -aG "${USER_GROUPS}" "${RUNNER_USER}"
 }
 
 create_sudoers_entry() {
@@ -75,7 +75,7 @@ create_sudoers_entry() {
 }
 
 set_directory_permissions() {
-    sudo chown -R ${RUNNER_USER}:comma "$BASE_DIR"
+    sudo chown -R "${RUNNER_USER}:comma" "$BASE_DIR"
     sudo chmod -R g+rwx "$BASE_DIR"
     sudo find "$BASE_DIR" -type d -exec chmod g+s {} +
 }
@@ -90,8 +90,8 @@ setup_directories() {
 
 wipe_bash_logout() {
   export BASE_DIR
-  sudo -u ${RUNNER_USER} bash -c "touch ${BASE_DIR}/.bash_logout"
-  sudo -u ${RUNNER_USER} bash -c "truncate -s 0 '${BASE_DIR}/.bash_logout'"
+  sudo -u "${RUNNER_USER}" bash -c "touch ${BASE_DIR}/.bash_logout"
+  sudo -u "${RUNNER_USER}" bash -c "truncate -s 0 '${BASE_DIR}/.bash_logout'"
 }
 
 # System configuration functions (depends on basic utility functions)
@@ -109,9 +109,9 @@ setup_system_configs() {
 install_runner() {
     echo "Downloading and setting up runner..."
     cd "$RUNNER_DIR"
-    curl -o actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz -L https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz
-    sudo -u ${RUNNER_USER} tar -xzf ./actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz
-    sudo rm ./actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz
+    curl -o "actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz" -L "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz"
+    sudo -u "${RUNNER_USER}" tar -xzf "./actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz"
+    sudo rm "./actions-runner-linux-arm64-${RUNNER_VERSION}.tar.gz"
     sudo chmod +x ./config.sh
 }
 
@@ -119,7 +119,7 @@ configure_runner() {
     remount_rw
     echo "Configuring runner..."
     cd "$RUNNER_DIR"
-    sudo -u ${RUNNER_USER} ./config.sh --url "$REPO_URL" --token "$GITHUB_TOKEN" --name $(hostname) --runnergroup "tici-tizi" --labels "tici" --work "$BUILDS_DIR" --unattended
+    sudo -u "${RUNNER_USER}" ./config.sh --url "$REPO_URL" --token "$GITHUB_TOKEN" --name "$(hostname)" --runnergroup "tici-tizi" --labels "tici" --work "$BUILDS_DIR" --unattended
     remount_ro
 }
 
@@ -167,7 +167,7 @@ install_service() {
     fi
     
     cd "$RUNNER_DIR"
-    sudo ./svc.sh install $RUNNER_USER
+    sudo ./svc.sh install "$RUNNER_USER"
 
     if [ "$START_AT_BOOT" = false ]; then
         sudo systemctl disable "${service_name}"

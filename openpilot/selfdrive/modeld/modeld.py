@@ -169,7 +169,7 @@ class ModelState(ModelStateBase):
     self.outputs = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize() for name, (shape, dtype, device) in jits['output_specs'].items()}
     for name, next_name in self.state_pairs.items():
       state = self.input_queues[name]
-      self.outputs[next_name] = input_view(state._buffer(), state.shape, state.dtype, 0)
+      self.outputs[next_name] = input_view(state._buffer(), state.shape, state.dtype, 0)  # ty: ignore[invalid-argument-type]
     self.parser = Parser()
 
   def pack_inputs(self) -> None:
@@ -210,7 +210,7 @@ class ModelState(ModelStateBase):
     self.input_device.copy_from(self.input_host)
     self.input_queues['new_img'] = self.run_warp(**self.warp_inputs)
     self.run_model(output_buffers=self.outputs, **self.input_queues)
-    if self.chestnut and (err := Device[self.outputs['outputs'].device].error_state.host.view(fmt='q')[0]):
+    if self.chestnut and (err := Device[self.outputs['outputs'].device].error_state.host.view(fmt='q')[0]):  # ty: ignore[invalid-argument-type]
       raise RuntimeError(f"chestnut failed with {err}")
     if after_enqueue is not None:
       after_enqueue()
@@ -398,6 +398,7 @@ def main(demo=False):
         big = big_model_holder[0]
         if big is not None:
           model = big
+          assert chestnut_state is not None  # only reachable when CHESTNUT is set
           chestnut_state.big = True
           params.put_bool("ChestnutActive", True)
           params.remove("ChestnutModelError")

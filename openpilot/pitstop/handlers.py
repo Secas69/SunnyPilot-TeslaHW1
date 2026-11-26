@@ -21,6 +21,7 @@ from openpilot.sunnypilot.sunnylink.tools.generate_settings_schema import genera
 from openpilot.pitstop.schema import generate_openapi_schema
 
 from .constants import STATIC_DIR, PITSTOP_DATA_DIR, BACKUP_DIR_NAME, EXTERNAL_PORT
+from typing import Any
 
 logger = logging.getLogger("pitstop")
 
@@ -212,7 +213,9 @@ class HandlerMixin:
 
   async def handle_telemetry(self, request):
     ds = self._device_state
-    cs = None
+    # pitstop does not subscribe to carState, so cs stays None and the vehicle fields in the
+    # response are always null; typed as Any so the shape stays visible to readers and type checkers
+    cs: Any = None
     cp = None
     try:
       gear = str(cs.gearShifter) if cs is not None else None

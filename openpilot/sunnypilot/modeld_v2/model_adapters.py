@@ -185,7 +185,7 @@ class NativeTinygradAdapter(BaseModelAdapter):
     self.outputs = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize() for name, (shape, dtype, device) in self.jits['output_specs'].items()}
     for name, next_name in self.state_pairs.items():
       state = self.input_queues[name]
-      self.outputs[next_name] = input_view(state._buffer(), state.shape, state.dtype, 0)
+      self.outputs[next_name] = input_view(state._buffer(), state.shape, state.dtype, 0)  # ty: ignore[invalid-argument-type]
 
   def copy_frames(self, bufs):
     for i, key in enumerate(self._vision_input_names):

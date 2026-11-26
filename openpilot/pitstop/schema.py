@@ -1,8 +1,9 @@
+from typing import Any, cast
 
 
 def generate_openapi_schema(host: str = "localhost", port: int = 80, dbc=None) -> dict:
   base_url = f"http://{host}" if port == 80 else f"http://{host}:{port}"
-  schema = {
+  schema: dict[str, Any] = {
     "openapi": "3.0.3",
     "info": {
       "title": "openpilot PitStop API",
@@ -490,7 +491,7 @@ def generate_openapi_schema(host: str = "localhost", port: int = 80, dbc=None) -
   if dbc is not None:
     for msg in dbc.msgs.values():
       path = f"/api/v1/signals/{msg.name}"
-      sig_props = {}
+      sig_props: dict[str, dict[str, Any]] = {}
       for sig in msg.sigs.values():
         sig_type = "number"
         if sig.type != 0 or not sig.is_signed:
@@ -503,7 +504,8 @@ def generate_openapi_schema(host: str = "localhost", port: int = 80, dbc=None) -
           sig_props[sig.name]["minimum"] = (0 - sig.offset) / sig.factor
           sig_props[sig.name]["maximum"] = ((1 << sig.size) - 1 - sig.offset) / sig.factor if sig.size < 64 else 0
 
-      schema["paths"][path] = {
+      # cast keeps the growing dict[str, Any] schema writable even though ty narrows the literal
+      cast(dict[str, Any], schema["paths"])[path] = {
         "post": {
           "summary": f"Send {msg.name} (0x{msg.address:X})",
           "tags": ["signals"],

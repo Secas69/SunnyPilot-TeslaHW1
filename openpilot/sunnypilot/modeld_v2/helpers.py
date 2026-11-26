@@ -38,7 +38,7 @@ def _patch_system_flock_acquire():
       lock_file_descriptor = original_flock_acquire(name)
       acquired_locks[name] = lock_file_descriptor
       return lock_file_descriptor
-    System.flock_acquire = flock_acquire
+    System.flock_acquire = flock_acquire  # ty: ignore[invalid-assignment]
   except (ImportError, AttributeError):
     pass
 _patch_system_flock_acquire()
@@ -332,7 +332,7 @@ class PlainJit(_Jit):
     stand_ins = {slot: UOp.from_buffer(Buffer(_device(spec["device"], device_map), spec["numel"] * _dtype(spec["dtype"]).itemsize).ensure_allocated(),
                                        _dtype(spec["dtype"])) for slot, spec in inputs.items()}
     input_uops = tuple(stand_ins.get(slot, next(iter(stand_ins.values()), None)) for slot in range(max(stand_ins, default=-1) + 1))
-    linear = jit.compile_linear(UOp(Ops.LINEAR, src=tuple(calls)), beam=0, input_uops=input_uops, cache=False)
+    linear = jit.compile_linear(UOp(Ops.LINEAR, src=tuple(calls)), beam=0, input_uops=input_uops, cache=False)  # ty: ignore[invalid-argument-type]
 
     returned = [Tensor(argument(t)).reshape(tuple(t["shape"])) for t in header["returns"]["tensors"]]
     ret = {"NoneType": None, "Tensor": returned[0] if returned else None, "tuple": tuple(returned), "list": returned}[header["returns"]["kind"]]

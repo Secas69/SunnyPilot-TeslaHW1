@@ -39,8 +39,11 @@ def main() -> int:
   parser = argparse.ArgumentParser(description="Check that tracked files do not exceed a size limit.")
   parser.add_argument("filenames", nargs="*")
   parser.add_argument("--maxkb", type=int, default=500, help="maximum allowable size in KiB")
+  parser.add_argument("--exclude-prefix", action="append", default=[],
+                      help="skip files under this path prefix (repeatable)")
   args = parser.parse_args()
-  return check_added_large_files(args.filenames, args.maxkb)
+  filenames = [f for f in args.filenames if not any(f.startswith(p) for p in args.exclude_prefix)]
+  return check_added_large_files(filenames, args.maxkb)
 
 
 if __name__ == "__main__":
