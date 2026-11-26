@@ -277,8 +277,8 @@ def main(demo=False):
 
   st = time.monotonic()
   cloudlog.warning("loading model")
-  # Always load+warm the small model synchronously first, so modeld starts publishing immediately
-  # no matter how long (or whether) the chestnut big-model attempt takes. Previously the big model
+  # Always load the small model synchronously first, so modeld starts publishing immediately no
+  # matter how long (or whether) the chestnut big-model attempt takes. Previously the big model
   # was loaded - and BIG_MODEL_TIMEOUT=60s awaited - BEFORE the small model even started, so modeld
   # published nothing at all for up to a full minute whenever chestnut hung or failed. The big
   # model, if CHESTNUT, now loads in the background and hot-swaps in once/if it is ready.
@@ -464,10 +464,10 @@ def main(demo=False):
 
     mt1 = time.perf_counter()
     try:
-      # Hold chestnut telemetry until the background big-model load has finished: send() reads
-      # INA/LTSSM through Device["AMD"]'s USB channel as soon as the load thread has opened it, and
-      # interleaving those reads with the load's multi-hundred-MB weight copy-in on the same
-      # (non-thread-safe) USB link hangs the copy-in indefinitely.
+      # Hold chestnut telemetry until the background big-model load has finished. The topic is
+      # produced from inside this process on the same USB link the load thread is opening for its
+      # multi-hundred-MB weight copy-in, and interleaving reads with that copy-in hangs it
+      # indefinitely.
       send_chestnut = (chestnut_state is not None and big_model_ready.is_set() and
                        run_count % round(ModelConstants.MODEL_RUN_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
       model_output = model.run(bufs, transforms, inputs, chestnut_state.send if send_chestnut else None)
@@ -476,7 +476,9 @@ def main(demo=False):
         raise
       # fallback to small model
       cloudlog.exception("big model failed, fall back to small")
+      params.put_bool("ChestnutModelError", True)
       params.put_bool("ChestnutActive", False)
+      params.put_bool("ChestnutLoading", False)
       assert small_model is not None
       model = small_model
       if chestnut_state is not None:

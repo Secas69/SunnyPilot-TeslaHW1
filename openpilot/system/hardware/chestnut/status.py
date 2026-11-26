@@ -20,7 +20,7 @@ def chestnut_bundle_active(params, model_active, model_loading, offroad) -> bool
   # when a perfectly good alternate model is already active.
   source = get_active_source(chestnut=True, chestnut_active=model_active, chestnut_loading=model_loading, offroad=offroad)
   active_bundle = params.get(ACTIVE_BUNDLE_KEYS[source])
-  return active_bundle is not None and active_bundle.get("runner") == "tinygrad"
+  return isinstance(active_bundle, dict) and active_bundle.get("runner") == "tinygrad"
 
 
 class ChestnutStatus:

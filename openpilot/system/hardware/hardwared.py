@@ -121,7 +121,7 @@ class Chestnut:
       "flashed": self.flashed,
       "failed": self.failed,
       "last_error": self.last_error,
-      "ts": time.time(),
+      "ts": time.time(),  # noqa: TID251 - wall clock on purpose, pitstop shows it to the user
     }
     params.put("ChestnutFlashStatus", json.dumps(status))
 

@@ -4,6 +4,7 @@ import usb1
 
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal.services import SERVICE_LIST
+from openpilot.common.params import Params
 from openpilot.common.hardware.usb import CHESTNUT_USB_PRODUCT, get_usb_state, is_chestnut_usb_id
 
 
@@ -26,6 +27,7 @@ def read_chestnut_state(handle, gpu_state=None):
 def chestnut_state_thread(end_event):
   pm = messaging.PubMaster(['chestnutState'])
   sm = messaging.SubMaster(['chestnutGpuState'])
+  params = Params()
   with usb1.USBContext() as context:
     handle = None
     try:
@@ -39,6 +41,11 @@ def chestnut_state_thread(end_event):
             except usb1.USBError:
               pass
         if handle is not None:
+          if params.get_bool("ChestnutLoading"):
+            # modeld is loading the big model over the same USB link. Interleaving INA/LTSSM reads
+            # with that multi-hundred-MB weight copy-in hangs it, so stay off the link meanwhile.
+            end_event.wait(1 / SERVICE_LIST['chestnutState'].frequency)
+            continue
           sm.update(0)
           gpu_valid = sm.alive['chestnutGpuState'] and sm.valid['chestnutGpuState']
           msg = read_chestnut_state(handle, sm['chestnutGpuState'] if gpu_valid else None)

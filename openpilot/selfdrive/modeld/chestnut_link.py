@@ -6,14 +6,13 @@ History (see git log -- modeld.py): a104000db added an independent hardwared-sid
 chestnutState publisher; 2cd7be57b added modeld's wait-loop on that topic ("wait
 for stable chestnut") - correct *given* a104000db's publisher. 59a182332 reverted
 ONLY a104000db, stranding the wait-loop: nothing publishes chestnutState before
-modeld's own (post-wait) ChestnutState.send() ever runs, so the wait always times
-out and CHESTNUT is permanently False.
+modeld's own ChestnutGpuState.send() ever runs, so the wait always times out and
+CHESTNUT is permanently False.
 
 This module fixes that without a second publisher on 'chestnutState' (would risk
-MultiplePublishersError against ChestnutState.send()) - it talks to the hardware
-directly, in-process, once at startup. Only modeld touches chestnut hardware (see
-ChestnutState's own "only modeld can access chestnut" comment) - this preserves
-that invariant.
+MultiplePublishersError against ChestnutGpuState.send()) - it talks to the hardware
+directly, in-process, once at startup. Note that system/hardware/chestnut/monitoring.py
+(hardwared) also reads INA/LTSSM over USB, but only later and gated on ChestnutLoading.
 """
 import struct
 import time
@@ -30,9 +29,9 @@ LTSSM_REG = 0xB450
 
 
 class ChestnutUsb:
-  """Pre-bootstrap-only ASM2464 reader. Mirrors ChestnutState._open_asm_usb/_read_ina's
-  raw usb1 fallback path in modeld.py - the Device["AMD"]-backed fast path there
-  doesn't exist yet at this point in startup, by construction."""
+  """Pre-bootstrap-only ASM2464 reader. Mirrors ChestnutGpuState's raw usb1 fallback
+  path in modeld.py - the Device["AMD"]-backed fast path there doesn't exist yet at
+  this point in startup, by construction."""
   def __init__(self):
     self._context = None
     self._handle = None

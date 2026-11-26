@@ -1,12 +1,28 @@
+import os
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+from openpilot.common.file_chunker import get_manifest_path, open_file_chunked
 from openpilot.common.hardware import AGNOS
 from openpilot.common.hardware.usb import (CHESTNUT_PCIE_READY, CHESTNUT_POWERED_VOLTAGE, CHESTNUT_USB_PRODUCT,
                                             USB_DEVICES_PATH, is_chestnut_usb_id)
 
 MODELS_DIR = Path(__file__).resolve().parent / 'models'
+
+
+def _materialize_model(path: str) -> tuple[str, str | None]:
+  """A model may be stored as <path>.chunkmanifest + <path>.chunkNNofNN instead of a plain
+  <path> (see openpilot/common/file_chunker.py and sunnypilot/models/static_provisioning.py).
+  tinygrad's load_pickle needs a real file, so re-assemble the chunks into a temporary one."""
+  if os.path.isfile(path) or not os.path.isfile(get_manifest_path(path)):
+    return path, None
+  tmp = tempfile.NamedTemporaryFile(delete=False, suffix='.pkl')
+  with tmp, open_file_chunked(path) as src:
+    shutil.copyfileobj(src, tmp, length=1024 * 1024)
+  return tmp.name, tmp.name
 
 
 def modeld_pkl_path(chestnut: bool):
@@ -18,7 +34,12 @@ def load_oob(path, chestnut=False):
   device = 'USB+AMD:LLVM' if chestnut else 'QCOM' if AGNOS else 'METAL' if sys.platform == 'darwin' else 'CPU:LLVM'
   with Context(DEV=device):
     from tinygrad_repo.examples.openpilot.helpers import load_pickle
-    return load_pickle(path, out_of_band=True)
+    real_path, tmp_path = _materialize_model(str(path))
+    try:
+      return load_pickle(real_path, out_of_band=True)
+    finally:
+      if tmp_path is not None:
+        os.unlink(tmp_path)
 
 def chestnut_present() -> bool:
   for d in USB_DEVICES_PATH.glob("*"):

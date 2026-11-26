@@ -36,10 +36,10 @@ DEFAULT_MODELS_MANIFEST_URLS = {
 # load_oob() alone succeeds on a pickle compiled by a *different* compile_modeld.py (e.g.
 # upstream's, as served by the public HF manifests) - so also assert the keys this fork's
 # modeld.ModelState actually reads, or an incompatible artifact passes as "ok".
-_LOAD_DRIVING = ("import sys; from openpilot.common.file_chunker import open_file_chunked; "
+_LOAD_DRIVING = ("import sys; "
                   "from openpilot.selfdrive.modeld.helpers import load_oob; "
-                  "j = load_oob(open_file_chunked(sys.argv[1])); "
-                  "missing = [k for k in ('input_devices', 'metadata', 'run_model') if k not in j]; "
+                  "j = load_oob(sys.argv[1]); "
+                  "missing = [k for k in ('input_specs', 'output_specs', 'metadata', 'run') if k not in j]; "
                   "assert not missing, f'incompatible driving pkl, missing keys {missing}'")
 _LOAD_DM = ("import sys, pickle; from openpilot.common.file_chunker import open_file_chunked; "
             "pickle.load(open_file_chunked(sys.argv[1]))")
