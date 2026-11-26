@@ -23,7 +23,13 @@ fi
 # =====================
 # FORK CONFIG
 # =====================
-declare -A FORKS REPOS BRANCHES COMMENTS
+if (( BASH_VERSINFO[0] >= 4 )); then
+  declare -A FORKS REPOS BRANCHES COMMENTS
+else
+  # macOS ships bash 3.2, which has no associative arrays. Fall back to indexed arrays so op.sh
+  # itself keeps working there; only the 'op fork' helpers are affected.
+  FORKS=(); REPOS=(); BRANCHES=(); COMMENTS=()
+fi
 FORK_COUNT=0
 FORKS_CONF="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)/forks.conf"
 UNDECLARED_COUNT=0
@@ -159,7 +165,10 @@ function op_check_git() {
   fi
 
   echo "Checking for git lfs files..."
-  if [[ $(file -b "$OPENPILOT_ROOT/openpilot/selfdrive/modeld/models/dmonitoring_model.onnx") == "data" ]]; then
+  # Probe an LFS-tracked file this fork actually ships. The modeld .onnx sources are deliberately not
+  # tracked here (see .gitignore), so the previous dmonitoring_model.onnx probe always failed.
+  local lfs_probe="$OPENPILOT_ROOT/docs/assets/favicon.svg"
+  if [[ -f "$lfs_probe" ]] && ! grep -q "git-lfs.github.com/spec" "$lfs_probe" 2>/dev/null; then
     echo -e " ↳ [${GREEN}✔${NC}] git lfs files found."
   else
     echo -e " ↳ [${RED}✗${NC}] git lfs files not found! Run 'git lfs pull'"
@@ -681,7 +690,11 @@ function op_scan_undeclared() {
   [ ! -d "$forks_dir" ] && return
 
   # Build lookup of declared branches per repo_key
-  declare -A decl_branches
+  if (( BASH_VERSINFO[0] >= 4 )); then
+    declare -A decl_branches
+  else
+    decl_branches=()
+  fi
   for i in $(seq 1 $FORK_COUNT); do
     local key=$(op_repo_key $i)
     decl_branches[$key]="${decl_branches[$key]:+${decl_branches[$key]} }${BRANCHES[$i]}"
