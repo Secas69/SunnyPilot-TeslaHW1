@@ -46,6 +46,24 @@ The Tesla HW1 vehicle support itself lives in the `opendbc` submodule, which poi
 [`Secas69/opendbc`](https://github.com/Secas69/opendbc) branch `hw1`
 (`sunnypilot/opendbc` master + the HW1 patch set).
 
+## CI
+
+Only two workflows are kept, the ones that can actually run in a personal fork:
+
+| Workflow | What it does |
+|----------|--------------|
+| [`tests.yaml`](.github/workflows/tests.yaml) | the real check: build release, build macOS, unit tests, static analysis (ruff, shell lint, ty), UI report |
+| [`cereal_validation.yaml`](.github/workflows/cereal_validation.yaml) | verifies the cereal definitions against upstream |
+
+Everything else from sunnypilot was removed because it needs their infrastructure and can never
+pass here: self-hosted arm64 runners, HuggingFace/GitLab tokens for model and LFS jobs, the
+Jenkins bridge, the branch-squashing job that rewrites `master-dev`, badge/discourse/repo
+maintenance bots and the AI PR review. The composite actions they used are still in
+`.github/workflows/` (they are only loaded when a workflow references them).
+
+`build macOS` occasionally gets cancelled with "job was not acquired by Runner" - that is a
+GitHub runner queue problem, just re-run the job.
+
 ## Updating from sunnypilot
 
 sunnypilot rewrites its own `master` history via CI, so do **not** try to rebase the old fork
