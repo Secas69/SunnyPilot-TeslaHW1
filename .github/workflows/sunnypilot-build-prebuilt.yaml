@@ -1,21 +1,17 @@
 name: sunnypilot prebuilt action
 
 env:
-  BUILD_DIR: ${{ (github.ref_name == 'dev' || github.ref_name == 'master') && format('{0}/build', github.workspace) || '/data/openpilot' }}
+  BUILD_DIR: "/data/openpilot"
   OUTPUT_DIR: ${{ github.workspace }}/output
   CI_DIR: ${{ github.workspace }}/release/ci
-  SCONS_CACHE_DIR: ${{ github.workspace }}/release/ci/scons_cache
-  PUBLIC_REPO_URL: "${{ github.server_url }}/${{ github.repository }}"
-
-  # Branch configurations
-  STAGING_SOURCE_BRANCH: 'master'
+  PUBLIC_REPO_URL: "https://github.com/sunnypilot/sunnypilot"
 
   # Runtime configuration
   SOURCE_BRANCH: "${{ github.head_ref || github.ref_name }}"
 
 on:
   push:
-    branches: [ master, dev, master-dev ]
+    branches: [ master, master-dev ]
     tags: [ 'release/*' ]
   pull_request_target:
     types: [ labeled ]
@@ -116,12 +112,7 @@ jobs:
     concurrency:
       group: build-${{ github.head_ref || github.ref_name }}
       cancel-in-progress: false
-    runs-on: ${{ (github.ref_name == 'dev' || github.ref_name == 'master') && 'ubuntu-24.04-arm' || '[self-hosted, linux]' }}
-    outputs:
-      new_branch: ${{ needs.prepare_strategy.outputs.new_branch }}
-      version: ${{ needs.prepare_strategy.outputs.version }}
-      extra_version_identifier: ${{ needs.prepare_strategy.outputs.extra_version_identifier }}
-      commit_sha: ${{ github.sha }}
+    runs-on: [self-hosted, tici]
     if: ${{
       (always() && !cancelled() && !failure()) &&
       needs.prepare_strategy.result == 'success' &&
@@ -138,38 +129,16 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.fork && github.event.pull_request.head.repo.full_name || github.repository }}
       - run: git lfs pull
 
-      - name: Install dependencies (cloud runner)
-        if: ${{ github.ref_name == 'dev' || github.ref_name == 'master' }}
-        run: ./tools/op.sh setup
-
-      - name: Cache SCons
-        uses: actions/cache@v4
-        with:
-          path: ${{env.SCONS_CACHE_DIR}}
-          key: scons-${{ runner.os }}-${{ runner.arch }}-${{ env.SOURCE_BRANCH }}-${{ github.sha }}
-          # Note: GitHub Actions enforces cache isolation between different build sources (PR builds, workflow dispatches, etc.)
-          #   for security. Only caches from the default branch are shared across all builds. This is by design and cannot be overridden.
-          restore-keys: |
-            scons-${{ runner.os }}-${{ runner.arch }}-${{ env.SOURCE_BRANCH }}
-            scons-${{ runner.os }}-${{ runner.arch }}-${{ env.STAGING_SOURCE_BRANCH }}
-            scons-${{ runner.os }}-${{ runner.arch }}
-
       - name: Set environment variables
-        id: set-env
         run: |
-          echo "new_branch=${{ needs.prepare_strategy.outputs.new_branch }}" >> $GITHUB_OUTPUT
-          echo "version=${{ needs.prepare_strategy.outputs.version }}" >> $GITHUB_OUTPUT
-          echo "extra_version_identifier=${{ needs.prepare_strategy.outputs.extra_version_identifier }}" >> $GITHUB_OUTPUT
-          echo "commit_sha=${{ github.sha }}" >> $GITHUB_OUTPUT
-
           # Set up common environment
           source /etc/profile;
           export UV_PROJECT_ENVIRONMENT=${HOME}/venv
+          export UV_PYTHON_PREFERENCE=managed
+          export UV_PYTHON_INSTALL_DIR=${HOME}/uv/python
           export VIRTUAL_ENV=$UV_PROJECT_ENVIRONMENT
+          uv sync
           printenv >> $GITHUB_ENV
-          if [[ "${{ runner.debug }}" == "1" ]]; then
-            cat $GITHUB_OUTPUT
-          fi
 
       - name: Setup build environment
         run: |
@@ -178,378 +147,59 @@ jobs:
           echo "Starting build stage..."
           echo "BUILD_DIR: ${BUILD_DIR}"
           echo "CI_DIR: ${CI_DIR}"
-          echo "VERSION: ${{ steps.set-env.outputs.version }}"
+          echo "VERSION: ${{ needs.prepare_strategy.outputs.version }}"
           echo "UV_PROJECT_ENVIRONMENT: ${UV_PROJECT_ENVIRONMENT}"
           echo "VIRTUAL_ENV: ${VIRTUAL_ENV}"
           echo "-------"
           if [[ "${{ runner.debug }}" == "1" ]]; then
             printenv
           fi
-          if [[ "${{ github.ref_name }}" != "dev" && "${{ github.ref_name }}" != "master" ]]; then
-            PYTHONPATH=$PYTHONPATH:${{ github.workspace }}/ ${{ github.workspace }}/scripts/manage-powersave.py --disable
-          fi
-
-      - name: Provision camerad build headers (CI-only)
-        run: |
-          # This job cross-builds the official mici/Tesla-HW1 device release.
-          # /AGNOS only exists on real AGNOS hardware, never on this runner, so
-          # SConstruct's COMMA_HARDWARE detection (which gates camerad's build)
-          # needs this nudge or it silently skips building it entirely.
-          sudo touch /AGNOS
-
-          # camerad's #include "media/*.h" quoted includes fall back to the
-          # system include path (/usr/include) - present on real AGNOS
-          # hardware, not on this runner. These are just Qualcomm UAPI struct/
-          # ioctl definitions (no vendor .so is linked), so it's safe to drop
-          # in the last version of them this repo's history ever had, from
-          # right before upstream removed the in-tree copies in favor of
-          # relying on /usr (commaai/openpilot@d7c562e13, "use linux headers
-          # from /usr"). Fetched at build time, not committed to the repo.
-          # Restore every header that's reachable from system/camerad's own
-          # #include directives (checked via `grep -rhoE '#include [<"](media/...' system/camerad/`),
-          # plus the ones they cross-include internally (e.g. cam_isp.h ->
-          # cam_isp_vfe.h, msm_cam_sensor.h -> msm_camsensor_sdk.h). Note the
-          # old vendored tree kept msm_*.h flat under include/, but current
-          # source does `#include <media/msm_camsensor_sdk.h>` - it must go
-          # under media/ now to match, regardless of where it lived before.
-          HEADER_SHA=f87bc52405e35a0b467d9cc460915fde63d6ba08
-          sudo mkdir -p /usr/include/media
-          git fetch --depth 1 origin "$HEADER_SHA"
-          for f in cam_cpas.h cam_defs.h cam_fd.h cam_icp.h cam_isp.h cam_isp_ife.h cam_isp_vfe.h \
-                   cam_jpeg.h cam_lrme.h cam_req_mgr.h cam_sensor.h cam_sensor_cmn_header.h cam_sync.h; do
-            git show "$HEADER_SHA:third_party/linux/include/media/$f" | sudo tee "/usr/include/media/$f" > /dev/null
-          done
-          git show "$HEADER_SHA:third_party/linux/include/msm_camsensor_sdk.h" | sudo tee /usr/include/media/msm_camsensor_sdk.h > /dev/null
-          # loggerd's v4l_encoder.cc also needs this one (`#include <media/msm_media_info.h>`).
-          git show "$HEADER_SHA:third_party/linux/include/msm_media_info.h" | sudo tee /usr/include/media/msm_media_info.h > /dev/null
-
-          # msgq_repo/SConscript picks visionbuf_ion.cc vs visionbuf.cc based on
-          # `File('/dev/ion').exists()` - a BUILD-machine check, even though the
-          # answer only matters for the TARGET device (which always has /dev/ion;
-          # confirmed present on the real hardware). Without this, the build
-          # silently links the non-ion fallback into camerad, which then fails
-          # at runtime with `CAM_REQ_MGR_MAP_BUF ... errno 22 (EINVAL)` trying
-          # to map its buffers into the ISP - a real device only surfaces this
-          # once camerad can actually start, which it couldn't until now.
-          # A plain empty file satisfies the existence check; nothing opens or
-          # reads /dev/ion at build time, only at runtime on the real device.
-          sudo touch /dev/ion
-
-          # tinygrad's QCOM backend (used to compile dmonitoring/dm_warp models
-          # during the scons build below) does an actual os.open() on this path
-          # at import/init time, unlike /dev/ion above which is only existence-
-          # checked. This runner has no real Adreno GPU, so without a stub the
-          # open() raises FileNotFoundError and aborts the whole scons build
-          # before "Replace CPU-compiled tinygrad models..." below ever runs to
-          # overwrite these files with real QCOM-compiled ones anyway. A plain
-          # empty file lets tinygrad get past open() and produce *some* output
-          # (compiled against no real GPU, thrown away by the replace step next).
-          sudo touch /dev/kgsl-3d0
-          sudo chmod 666 /dev/kgsl-3d0
-          git show "$HEADER_SHA:third_party/linux/include/linux/ion.h" | sudo tee /usr/include/linux/ion.h > /dev/null
-          git show "$HEADER_SHA:third_party/linux/include/msm_ion.h" | sudo tee /usr/include/linux/msm_ion.h > /dev/null
-
-          # loggerd's v4l_encoder.cc also needs Qualcomm's V4L2_CID_MPEG_VIDC_*
-          # vendor control-ID extensions, which live in a patched linux/v4l2-controls.h.
-          # This one was NEVER vendored in this repo's own git history (only ever
-          # provided by AGNOS's OS image) - pull the identical file (verified same
-          # size/content as the real device) from comma's own public kernel source
-          # for this SoC instead, pinned to a fixed commit for reproducibility.
-          KERNEL_SHA=967fbc05094a22ee431735c69f33f8b4ecbe51c9
-          curl -sfL "https://raw.githubusercontent.com/commaai/agnos-kernel-sdm845/$KERNEL_SHA/include/uapi/linux/v4l2-controls.h" \
-            | sudo tee /usr/include/linux/v4l2-controls.h > /dev/null
-
-      - name: Provision font-rendering libs (CI-only)
-        run: |
-          # selfdrive/assets/fonts/process.py imports pyray to rasterize the
-          # .fnt assets during the scons build. pyray's raylib backend dlopens
-          # libGLESv2 at import time (even though nothing actually renders to
-          # a screen here) - present on the desktop-flavored ubuntu-24.04
-          # hosted runners, but not on this bare ubuntu-24.04-arm one, so the
-          # import fails and takes the whole build down with it.
-          sudo apt-get install -y --no-install-recommends libgles2 libegl1 >/dev/null 2>&1
+          source ${UV_PROJECT_ENVIRONMENT}/bin/activate
+          PYTHONPATH=$PYTHONPATH:${{ github.workspace }}/ ${{ github.workspace }}/scripts/manage-powersave.py --disable
 
       - name: Build Main Project
         run: |
-          export PYTHONPATH="$BUILD_DIR"
+          export PYTHONPATH="$BUILD_DIR:$BUILD_DIR/msgq_repo:$BUILD_DIR/opendbc_repo:$BUILD_DIR/rednose_repo:$BUILD_DIR/teleoprtc_repo:$BUILD_DIR/tinygrad_repo"
           ./tools/release/release_files.py | xargs -0 cp -pR --parents -t "$BUILD_DIR" --
+          # outside the checkout, which is wiped each run. /data/scons_cache is the device's, not ours.
+          SCONS_CACHE="$RUNNER_WORKSPACE/scons_cache"
+          mkdir -p "$SCONS_CACHE"
           cd $BUILD_DIR
-
-          # /AGNOS must NOT be present for this part of the build: SConstruct's
-          # COMMA_HARDWARE flag (gated on /AGNOS) also drives
-          # openpilot/selfdrive/modeld/SConscript's tinygrad backend selection
-          # (tg_backend = 'QCOM' if arch == 'comma_arm64' else 'CPU'), not just
-          # camerad's build gating. With /AGNOS present here, dmonitoring/
-          # dm_warp model compilation tries to actually talk to a real Adreno
-          # GPU (open()/ioctl() on /dev/kgsl-3d0) and hard-crashes scons before
-          # the "Replace CPU-compiled tinygrad models..." step ever runs. Keep
-          # it absent so these compile against the safe CPU:LLVM fallback
-          # instead - their output gets overwritten with real QCOM-compiled
-          # ones by that step regardless, so the CPU-compiled result here is
-          # only ever a placeholder.
-          sudo rm -f /AGNOS
-
-          echo "Building sunnypilot's modeld_v2..."
-          scons -j$(nproc) cache_dir=${{env.SCONS_CACHE_DIR}} --minimal openpilot/sunnypilot/modeld_v2
-          echo "Building sunnypilot's locationd..."
-          scons -j2 cache_dir=${{env.SCONS_CACHE_DIR}} --minimal openpilot/sunnypilot/selfdrive/locationd
-          echo "Building openpilot's locationd..."
-          scons -j1 cache_dir=${{env.SCONS_CACHE_DIR}} --minimal openpilot/selfdrive/locationd
+          echo "Building locationd..."
+          # -j1: parallel rednose generators OOM the device
+          scons -j1 cache_dir="$SCONS_CACHE" --minimal \
+            openpilot/selfdrive/locationd
           echo "Building rest of sunnypilot"
-          # SKIP_TINYGRAD_COMPILE short-circuits selfdrive/modeld/SConscript's tinygrad
-          # backend selection entirely, so the earlier `rm -f /AGNOS` guard against the
-          # dm_warp Adreno crash is redundant here but left in place upstream - harmless.
-          SKIP_TINYGRAD_COMPILE=1 scons -j$(nproc) cache_dir=${{env.SCONS_CACHE_DIR}} --minimal
-
-          # camerad specifically needs COMMA_HARDWARE=True to even be included
-          # in the build graph (see "Provision camerad build headers" above),
-          # so it's built as its own pass, now that the tinygrad-affecting
-          # targets above are already done. loggerd/encoderd are rebuilt here
-          # too: openpilot/system/loggerd/SConscript picks its encoder source
-          # by the same arch flag (v4l_encoder.cc, the real V4L2 hardware
-          # encoder, only when arch == comma_arm64 - otherwise it falls back
-          # to ffmpeg_encoder.cc, software encoding never meant to run on
-          # device hardware). Building them in the earlier pass above would
-          # silently ship the wrong encoder implementation.
-          sudo touch /AGNOS
-          echo "Building camerad..."
-          scons -j$(nproc) cache_dir=${{env.SCONS_CACHE_DIR}} --minimal openpilot/system/camerad
-          echo "Building loggerd/encoderd..."
-          scons -j$(nproc) cache_dir=${{env.SCONS_CACHE_DIR}} --minimal openpilot/system/loggerd
-
+          sudo rm -rf /tmp/* || true
+          mkdir -p "$BUILD_DIR/tmp"
+          export TMPDIR="$BUILD_DIR/tmp"
+          SKIP_TINYGRAD_COMPILE=1 /usr/bin/time -v scons -j$(nproc) cache_dir="$SCONS_CACHE" --minimal
           touch ${BUILD_DIR}/prebuilt
           if [[ "${{ runner.debug }}" == "1" ]]; then
             ls -la ${BUILD_DIR}
           fi
 
-      - name: Replace CPU-compiled tinygrad models with real QCOM-compiled ones
+      - name: Strip release tree
         run: |
-          # tinygrad model compilation (selfdrive/modeld/SConscript) picks its
-          # backend via `Device.get_available_devices()` on the machine doing
-          # the BUILD. This runner has no Qualcomm Adreno GPU, so it silently
-          # falls back to DEV=CPU:LLVM, which compiles the model with whatever
-          # ARM64 instructions this runner's CPU has - a real device's older
-          # Kryo 385 cores can't execute all of them (SIGILL at runtime, no
-          # stacktrace, since it's raw JIT-compiled code being executed).
-          #
-          # Same class of problem as the camera headers, different shape: this
-          # one can't be fixed by providing a missing file, since it requires
-          # actually talking to a real Adreno GPU (/dev/kgsl-3d0) to compile
-          # against. Neither this pipeline nor any of this fork's other CI has
-          # that. Upstream sunnypilot solves it with a self-hosted runner on
-          # real tici hardware; StarPilot (another fork) explicitly skips
-          # recompiling this one artifact in CI and sources it from a real
-          # device instead (their SP_SKIP_DM_TINYGRAD_PKL) - same approach here.
-          #
-          # These were compiled directly on real mici hardware (confirmed
-          # `Device.get_available_devices()` includes QCOM there) using the
-          # exact flags/commands selfdrive/modeld/SConscript specifies, for
-          # both driving and dmonitoring models plus both dm_warp resolutions.
-          #
-          # Regenerated after the tinygrad_repo submodule bump during the
-          # upstream sync - the previous cache (b7f883939) was pickled
-          # against an older tinygrad and no longer unpickled cleanly on
-          # device (DType signature mismatch / MemoryError).
-          #
-          # tg_input_devices.json is NOT in this list: unlike the .pkl files,
-          # it's just the `tg_devices` dict from that SConscript dumped to
-          # JSON, keyed by process name - deterministic from source, no GPU
-          # needed, so pulling a copy from this old cached commit would risk
-          # clobbering it with stale pre-restructure keys (missing the
-          # "openpilot." prefix), which is exactly what broke
-          # dmonitoringmodeld/modeld with a KeyError after the
-          # nested-openpilot/-directory restructure.
-          #
-          # It's still wrong on its own, though: its values (`tg_backend`,
-          # SConscript's DEV=QCOM-if-comma_arm64-else-CPU) are baked from
-          # *this runner's* arch during the pass-1 (no /AGNOS) build above -
-          # always CPU here, since pass 1 deliberately avoids comma_arm64 to
-          # keep dmonitoring/dm_warp compiling against the safe CPU:LLVM
-          # fallback (see "Build Main Project" above). The .pkl swap-in right
-          # above this comment fixes the compiled model; this file has to be
-          # patched to match, or dmonitoringmodeld's image_warp JIT call
-          # rejects the real QCOM-tensor input at runtime with
-          # `tinygrad.engine.jit.JitError: args mismatch in JIT` (captured
-          # device QCOM != runtime-requested CPU) - confirmed on-device.
-          CACHE_SHA=d7f1025998183039ffb78f8dab774448ebea4389
-          git fetch --depth 1 origin "$CACHE_SHA"
-          MODELS_DIR="${BUILD_DIR}/openpilot/selfdrive/modeld/models"
-          for f in driving_tinygrad.pkl.chunkmanifest driving_tinygrad.pkl.chunk01of02 driving_tinygrad.pkl.chunk02of02 \
-                   dmonitoring_model_tinygrad.pkl.chunkmanifest dmonitoring_model_tinygrad.pkl.chunk01of01 \
-                   dm_warp_1344x760_tinygrad.pkl dm_warp_1928x1208_tinygrad.pkl; do
-            git show "$CACHE_SHA:$f" > "${MODELS_DIR}/$f"
-          done
-
-          export TG_DEVICES_JSON="${MODELS_DIR}/tg_input_devices.json"
-          sed 's/^          //' <<'PYEOF' | python3 -
-          import json
-          import os
-
-          path = os.environ["TG_DEVICES_JSON"]
-          with open(path) as f:
-            devices = json.load(f)
-          for proc in devices.values():
-            for cfg in proc.values():
-              for key, val in cfg.items():
-                if val == 'CPU':
-                  cfg[key] = 'QCOM'
-          with open(path, 'w') as f:
-            json.dump(devices, f)
-          print('[tg_input_devices] patched CPU -> QCOM:', json.dumps(devices))
-          PYEOF
-
-      - name: Fix locationd RUNPATH (CI-only)
-        run: |
-          # openpilot/sunnypilot/selfdrive/locationd/SConscript bakes Dir(...).abspath as the
-          # RUNPATH, so a CI-built (prebuilt) locationd ends up with a runner-workspace
-          # path that doesn't exist on the device (liblive.so => not found; locationd_llk
-          # exits 127 and the manager reports it "not running"). Rewrite the RUNPATH to be
-          # $ORIGIN-relative so it resolves from any install location (e.g. /data/openpilot).
-          BIN="${BUILD_DIR}/openpilot/sunnypilot/selfdrive/locationd/locationd"
-          if [ -f "$BIN" ]; then
-            sudo apt-get install -y patchelf >/dev/null 2>&1
-            patchelf --set-rpath '$ORIGIN/models/generated' "$BIN"
-            readelf -d "$BIN" | grep -i 'runpath' || (echo "[locationd rpath] missing RUNPATH" && exit 1)
-          else
-            echo "[locationd rpath] ${BIN} not found, skipping" >&2
-          fi
-
-      - name: Bundle ffmpeg libs for loggerd/encoderd (CI-only)
-        run: |
-          # SConstruct bakes RPATH=[ffmpeg.LIB_DIR] (an absolute path into
-          # *this runner's* venv) into loggerd/encoderd whenever they're
-          # linked against shared ffmpeg (openpilot/system/loggerd/SConscript
-          # always links ffmpeg_libs, regardless of arch - only the encoder
-          # source file used is arch-conditional). That path doesn't exist on
-          # a device, so the dynamic linker refuses to start either binary at
-          # all: "error while loading shared libraries: libavcodec.so.61:
-          # cannot open shared object file". Copy the actual .so files into
-          # the shipped tree and rewrite RUNPATH to be $ORIGIN-relative,
-          # same approach as the locationd fix above.
-          #
-          # No need to re-derive ffmpeg.LIB_DIR ourselves (e.g. by guessing
-          # which venv/python3 to invoke) - scons already baked it into
-          # encoderd's RPATH as part of the build above. Read it straight
-          # back out of the binary before overwriting it. Any failure here
-          # exits non-zero: a silent skip would ship a build that looks fine
-          # (binaries present, "Verify build output" only checks existence)
-          # but can't actually start on a device.
-          LOGGERD_DIR="${BUILD_DIR}/openpilot/system/loggerd"
-          sudo apt-get install -y patchelf >/dev/null 2>&1
-          FFMPEG_LIB_DIR=$(patchelf --print-rpath "${LOGGERD_DIR}/encoderd")
-          if [ -z "$FFMPEG_LIB_DIR" ] || [ ! -d "$FFMPEG_LIB_DIR" ]; then
-            echo "[ffmpeg rpath] couldn't resolve ffmpeg lib dir from encoderd's existing RPATH: '$FFMPEG_LIB_DIR'" >&2
-            exit 1
-          fi
-          mkdir -p "${LOGGERD_DIR}/lib"
-          cp -aL "$FFMPEG_LIB_DIR"/lib*.so* "${LOGGERD_DIR}/lib/"
-          for BIN in loggerd encoderd; do
-            patchelf --set-rpath '$ORIGIN/lib' "${LOGGERD_DIR}/${BIN}"
-            readelf -d "${LOGGERD_DIR}/${BIN}" | grep -i 'runpath' || (echo "[ffmpeg rpath] ${BIN} missing RUNPATH" && exit 1)
-          done
-
-      - name: Verify build output
-        run: |
-          # Fails the build if any NativeProcess binary declared in process_config.py
-          # is missing from the build output - so a build that silently drops a
-          # required binary (wrong SConscript gating, missed arch, etc.) never
-          # reaches a device. CI-only, not committed to the source tree.
-          #
-          # Statically parses process_config.py via `ast` instead of importing it:
-          # importing it transitively runs module-level hardware/Params() side
-          # effects (calibrationd.py's devicetree read, mapd_manager.py's Params())
-          # that assume a real device and fail outright on this runner.
-          sed 's/^          //' <<'PYEOF' | python3 - "$BUILD_DIR"
-          import ast
-          import os
-          import sys
-
-          build_dir = sys.argv[1]
-          src_path = os.path.join(build_dir, "openpilot", "system", "manager", "process_config.py")
-          tree = ast.parse(open(src_path).read(), filename=src_path)
-
-          SCRIPT_INTERPRETERS = {"bash", "sh"}
-
-          def native_process_calls(tree):
-            for node in ast.walk(tree):
-              if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "NativeProcess":
-                yield node
-
-          def str_const(node):
-            return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
-
-          missing = []
-          checked = []
-          for call in native_process_calls(tree):
-            name = str_const(call.args[0])
-            cwd = str_const(call.args[1])
-            cmdline = call.args[2]
-            if name is None or cwd is None or not isinstance(cmdline, ast.List) or not cmdline.elts:
-              continue
-
-            enabled_kw = next((kw.value for kw in call.keywords if kw.arg == "enabled"), None)
-            if isinstance(enabled_kw, ast.Constant) and enabled_kw.value is False:
-              continue  # only skip explicit `enabled=False`; anything else (incl. dynamic exprs) still gets checked
-
-            exe = str_const(cmdline.elts[0])
-            if exe is None or exe in SCRIPT_INTERPRETERS or exe.endswith((".py", ".sh")):
-              continue
-
-            path = os.path.normpath(os.path.join(build_dir, cwd, exe))
-            checked.append(path)
-            if not (os.path.isfile(path) and os.access(path, os.X_OK)):
-              missing.append((name, path))
-
-          print(f"[verify_binaries] checked {len(checked)} expected native binaries under {build_dir}")
-
-          if missing:
-            print("\n[verify_binaries] BUILD IS MISSING REQUIRED BINARIES:", file=sys.stderr)
-            for name, path in missing:
-              print(f"  - {name}: expected at {path}", file=sys.stderr)
-            print(
-              "\nThis release would silently ship without these processes. "
-              "Check the SConstruct/SConscript gating for the platform this was built for.",
-              file=sys.stderr,
-            )
-            sys.exit(1)
-
-          print("[verify_binaries] all expected native binaries present.")
-          PYEOF
-
-      - name: Prepare Output
-        run: |
-          sudo rm -rf ${OUTPUT_DIR}
-          mkdir -p ${OUTPUT_DIR}
-          rsync -am${RUNNER_DEBUG:+v} \
-            --exclude='.sconsign.dblite' \
-            --exclude='*.a' \
-            --exclude='*.o' \
-            --exclude='*.os' \
-            --exclude='*.pyc' \
-            --exclude='moc_*' \
-            --exclude='__pycache__' \
-            --exclude='Jenkinsfile' \
-            --exclude='**/release/' \
-            --exclude='**/tools/release/' \
-            --exclude='**/.github/' \
-            --exclude='**/selfdrive/ui/replay/' \
-            --exclude='**/__pycache__/' \
-            --exclude='${{env.SCONS_CACHE_DIR}}' \
-            --exclude='**/.git/' \
-            --exclude='**/SConstruct' \
-            --exclude='**/SConscript' \
-            --exclude='**/.venv/' \
-            --exclude='openpilot/selfdrive/modeld/models/*.onnx*' \
-            --exclude='openpilot/sunnypilot/modeld*/models/*.onnx*' \
-            --exclude='openpilot/third_party/*x86*' \
-            --exclude='openpilot/third_party/*Darwin*' \
-            --delete-excluded \
-            ${{ (github.ref_name == 'dev' || github.ref_name == 'master') && '' || '--chown=comma:comma' }} \
-            ${BUILD_DIR}/ ${OUTPUT_DIR}/
+          cd $BUILD_DIR
+          find . -name '*.a' -delete
+          find . -name '*.o' -delete
+          find . -name '*.os' -delete
+          find . -name '*.pyc' -delete
+          find . -name 'moc_*' -delete
+          find . -name '__pycache__' -type d -exec rm -rf {} +
+          find . -name 'SConstruct' -delete
+          find . -name 'SConscript' -delete
+          rm -rf .sconsign.dblite Jenkinsfile tools/release/ release/
+          rm -f openpilot/selfdrive/modeld/models/*.onnx*
+          rm -f openpilot/sunnypilot/modeld*/models/*.onnx*
+          find openpilot/third_party/ -name '*x86*' -exec rm -r {} +
+          find openpilot/third_party/ -name '*Darwin*' -exec rm -r {} +
+          cd -
 
       - name: 'Tar.gz files'
         run: |
-          tar czf prebuilt.tar.gz -C ${{ env.OUTPUT_DIR }} .
+          tar czf prebuilt.tar.gz -C ${{ env.BUILD_DIR }} .
           ls -la prebuilt.tar.gz
 
       - name: 'Upload Artifact'
@@ -557,12 +207,13 @@ jobs:
         with:
           name: prebuilt
           path: prebuilt.tar.gz
+          compression-level: 0
 
       - name: Re-enable powersave
-        if: ${{ always() && github.ref_name != 'dev' && github.ref_name != 'master' }}
+        if: always()
         run: |
+          source ${UV_PROJECT_ENVIRONMENT}/bin/activate
           PYTHONPATH=$PYTHONPATH:${{ github.workspace }}/ ${{ github.workspace }}/scripts/manage-powersave.py --enable
-
 
   prepare_chestnut:
     needs: [ prepare_strategy ]
@@ -573,37 +224,40 @@ jobs:
       cancel-in-progress: false
     outputs:
       onnx_sha256: ${{ steps.resolve.outputs.onnx_sha256 }}
+      tinygrad_ref: ${{ steps.resolve.outputs.tinygrad_ref }}
     env:
       GH_REPO: ${{ github.repository }}
       HF_REPO: sunnypilot/sunnypilot_models_v1
       HF_DEFAULTS_PATH: models/defaults/big
     steps:
-      - name: Resolve ONNX hash and tinygrad ref via API
+      - name: Resolve tinygrad ref via API
         id: resolve
         run: |
           REF="${{ github.head_ref || github.ref_name }}"
 
-          BLOB_SHA=$(gh api "repos/${GH_REPO}/contents/openpilot/selfdrive/modeld/models/big_driving_supercombo.onnx?ref=${REF}" --jq '.sha')
+          BLOB_SHA=$(gh api "repos/${GH_REPO}/contents/openpilot/selfdrive/modeld/models/big_driving_tinygrad.pkl?ref=${REF}" --jq '.sha')
+          [ -n "$BLOB_SHA" ] || { echo "::error::Failed to resolve big_driving_tinygrad.pkl blob SHA"; exit 1; }
           ONNX_HASH=$(gh api "repos/${GH_REPO}/git/blobs/${BLOB_SHA}" --jq '.content' | base64 -d | grep '^oid sha256:' | cut -d: -f2)
-          echo "ONNX hash: $ONNX_HASH"
-          [ -n "$ONNX_HASH" ] || { echo "::error::Failed to extract ONNX hash"; exit 1; }
-          echo "onnx_sha256=$ONNX_HASH" >> $GITHUB_OUTPUT
+          echo "big PKL hash: $ONNX_HASH"
+          [ -n "$ONNX_HASH" ] || { echo "::error::Failed to extract big PKL hash"; exit 1; }
+          echo "onnx_sha256=$ONNX_HASH" >> "$GITHUB_OUTPUT"
 
           TINYGRAD_REF=$(gh api "repos/${GH_REPO}/contents/tinygrad_repo?ref=${REF}" --jq '.sha')
           echo "tinygrad ref: $TINYGRAD_REF"
+          echo "tinygrad_ref=$TINYGRAD_REF" >> "$GITHUB_OUTPUT"
 
           JSON_URL="https://huggingface.co/datasets/${HF_REPO}/resolve/main/${HF_DEFAULTS_PATH}/default_models.json"
 
           check_defaults() {
             DEFAULTS=$(curl -fsSL "${JSON_URL}?t=$(date +%s)" 2>/dev/null) || return 1
-            TINYGRAD_MATCH=$(echo "$DEFAULTS" | jq -r --arg ref "$TINYGRAD_REF" '.tinygrad_ref == $ref' 2>/dev/null)
-            [ "$TINYGRAD_MATCH" = "true" ] || return 1
-            BUNDLE=$(echo "$DEFAULTS" | jq --arg hash "$ONNX_HASH" '.bundles[] | select(.onnx_sha256 == $hash)' 2>/dev/null)
+            BUNDLE=$(echo "$DEFAULTS" | jq --arg hash "$ONNX_HASH" --arg ref "$TINYGRAD_REF" '
+              . as $root | [.bundles[] | select(.onnx_sha256 == $hash and (.tinygrad_ref == $ref or (.tinygrad_ref == null and $root.tinygrad_ref == $ref)))] | .[0] // empty
+            ' 2>/dev/null)
             [ -n "$BUNDLE" ] && [ "$BUNDLE" != "null" ]
           }
 
           if check_defaults; then
-            echo "HF defaults match repo ONNX hash and tinygrad ref"
+            echo "HF defaults match repo tinygrad ref"
             exit 0
           fi
 
@@ -656,12 +310,13 @@ jobs:
       cancel-in-progress: false
     outputs:
       driving_onnx_sha256: ${{ steps.resolve.outputs.driving_onnx_sha256 }}
+      tinygrad_ref: ${{ steps.resolve.outputs.tinygrad_ref }}
     env:
       GH_REPO: ${{ github.repository }}
       HF_REPO: sunnypilot/sunnypilot_models_v1
       HF_DEFAULTS_PATH: models/defaults/small
     steps:
-      - name: Resolve ONNX hash and tinygrad ref via API
+      - name: Resolve tinygrad ref via API
         id: resolve
         run: |
           REF="${{ github.head_ref || github.ref_name }}"
@@ -670,23 +325,24 @@ jobs:
           DRIVING_HASH=$(gh api "repos/${GH_REPO}/git/blobs/${BLOB_SHA}" --jq '.content' | base64 -d | grep '^oid sha256:' | cut -d: -f2)
           echo "Driving ONNX hash: $DRIVING_HASH"
           [ -n "$DRIVING_HASH" ] || { echo "::error::Failed to extract driving ONNX hash"; exit 1; }
-          echo "driving_onnx_sha256=$DRIVING_HASH" >> $GITHUB_OUTPUT
+          echo "driving_onnx_sha256=$DRIVING_HASH" >> "$GITHUB_OUTPUT"
 
           TINYGRAD_REF=$(gh api "repos/${GH_REPO}/contents/tinygrad_repo?ref=${REF}" --jq '.sha')
           echo "tinygrad ref: $TINYGRAD_REF"
+          echo "tinygrad_ref=$TINYGRAD_REF" >> "$GITHUB_OUTPUT"
 
           JSON_URL="https://huggingface.co/datasets/${HF_REPO}/resolve/main/${HF_DEFAULTS_PATH}/default_models.json"
 
           check_defaults() {
             DEFAULTS=$(curl -fsSL "${JSON_URL}?t=$(date +%s)" 2>/dev/null) || return 1
-            TINYGRAD_MATCH=$(echo "$DEFAULTS" | jq -r --arg ref "$TINYGRAD_REF" '.tinygrad_ref == $ref' 2>/dev/null)
-            [ "$TINYGRAD_MATCH" = "true" ] || return 1
-            DRIVING=$(echo "$DEFAULTS" | jq --arg hash "$DRIVING_HASH" '.bundles[] | select(.onnx_sha256 == $hash)' 2>/dev/null)
-            [ -n "$DRIVING" ] && [ "$DRIVING" != "null" ] || return 1
+            DRIVING=$(echo "$DEFAULTS" | jq --arg hash "$DRIVING_HASH" --arg ref "$TINYGRAD_REF" '
+              . as $root | [.bundles[] | select(.onnx_sha256 == $hash and (.tinygrad_ref == $ref or (.tinygrad_ref == null and $root.tinygrad_ref == $ref)))] | .[0] // empty
+            ' 2>/dev/null)
+            [ -n "$DRIVING" ] && [ "$DRIVING" != "null" ]
           }
 
           if check_defaults; then
-            echo "HF defaults match repo ONNX hash and tinygrad ref"
+            echo "HF defaults match repo tinygrad ref"
             exit 0
           fi
 
@@ -739,12 +395,13 @@ jobs:
       cancel-in-progress: false
     outputs:
       dm_onnx_sha256: ${{ steps.resolve.outputs.dm_onnx_sha256 }}
+      tinygrad_ref: ${{ steps.resolve.outputs.tinygrad_ref }}
     env:
       GH_REPO: ${{ github.repository }}
       HF_REPO: sunnypilot/sunnypilot_models_v1
       HF_DEFAULTS_PATH: models/defaults/dm
     steps:
-      - name: Resolve ONNX hash and tinygrad ref via API
+      - name: Resolve tinygrad ref via API
         id: resolve
         run: |
           REF="${{ github.head_ref || github.ref_name }}"
@@ -753,23 +410,24 @@ jobs:
           DM_HASH=$(gh api "repos/${GH_REPO}/git/blobs/${BLOB_SHA}" --jq '.content' | base64 -d | grep '^oid sha256:' | cut -d: -f2)
           echo "DM ONNX hash: $DM_HASH"
           [ -n "$DM_HASH" ] || { echo "::error::Failed to extract DM ONNX hash"; exit 1; }
-          echo "dm_onnx_sha256=$DM_HASH" >> $GITHUB_OUTPUT
+          echo "dm_onnx_sha256=$DM_HASH" >> "$GITHUB_OUTPUT"
 
           TINYGRAD_REF=$(gh api "repos/${GH_REPO}/contents/tinygrad_repo?ref=${REF}" --jq '.sha')
           echo "tinygrad ref: $TINYGRAD_REF"
+          echo "tinygrad_ref=$TINYGRAD_REF" >> "$GITHUB_OUTPUT"
 
           JSON_URL="https://huggingface.co/datasets/${HF_REPO}/resolve/main/${HF_DEFAULTS_PATH}/default_models.json"
 
           check_defaults() {
             DEFAULTS=$(curl -fsSL "${JSON_URL}?t=$(date +%s)" 2>/dev/null) || return 1
-            TINYGRAD_MATCH=$(echo "$DEFAULTS" | jq -r --arg ref "$TINYGRAD_REF" '.tinygrad_ref == $ref' 2>/dev/null)
-            [ "$TINYGRAD_MATCH" = "true" ] || return 1
-            DM=$(echo "$DEFAULTS" | jq --arg hash "$DM_HASH" '.bundles[] | select(.onnx_sha256 == $hash)' 2>/dev/null)
-            [ -n "$DM" ] && [ "$DM" != "null" ] || return 1
+            DM=$(echo "$DEFAULTS" | jq --arg hash "$DM_HASH" --arg ref "$TINYGRAD_REF" '
+              . as $root | [.bundles[] | select(.onnx_sha256 == $hash and (.tinygrad_ref == $ref or (.tinygrad_ref == null and $root.tinygrad_ref == $ref)))] | .[0] // empty
+            ' 2>/dev/null)
+            [ -n "$DM" ] && [ "$DM" != "null" ]
           }
 
           if check_defaults; then
-            echo "HF defaults match DM ONNX hash and tinygrad ref"
+            echo "HF defaults match DM tinygrad ref"
             exit 0
           fi
 
@@ -830,14 +488,12 @@ jobs:
     needs: [ build, prepare_strategy, prepare_chestnut, prepare_small_model, prepare_dm_model ]
     runs-on: ubuntu-24.04
     environment: ${{ needs.prepare_strategy.outputs.environment }}
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Download build artifacts
+      - name: Download prebuilt artifact
         uses: actions/download-artifact@v4
         with:
           name: prebuilt
@@ -847,11 +503,12 @@ jobs:
           mkdir -p ${{ env.OUTPUT_DIR }}
           tar xzf prebuilt.tar.gz -C ${{ env.OUTPUT_DIR }}
 
-      - name: Download model chunks from HF
-        uses: ./.github/workflows/download-hf-model-chunks
+      - name: Download models from HF
+        uses: ./.github/workflows/download-hf-model
         with:
           hf_repo: sunnypilot/sunnypilot_models_v1
           dest_dir: ${{ env.OUTPUT_DIR }}/openpilot/selfdrive/modeld/models
+          tinygrad_ref: ${{ needs.prepare_dm_model.outputs.tinygrad_ref }}
           models: |
             [
               {"hf_path": "models/defaults/small", "onnx_hash": "${{ needs.prepare_small_model.outputs.driving_onnx_sha256 }}", "canonical": "driving_tinygrad.pkl"},
@@ -867,29 +524,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo '${{ toJSON(needs.build.outputs) }}'
+          echo '${{ toJSON(needs.prepare_strategy.outputs) }}'
           ls -la ${{ env.OUTPUT_DIR }}
 
           ${{ env.CI_DIR }}/publish.sh \
             "${{ github.workspace }}" \
             "${{ env.OUTPUT_DIR }}" \
-            "${{ needs.build.outputs.new_branch }}" \
-            "${{ needs.build.outputs.version }}" \
-            "https://x-access-token:${{github.token}}@github.com/${{ github.repository }}.git" \
-            "${{ needs.build.outputs.extra_version_identifier }}"
-
-          echo ""
-          echo "----   ℹ️ To update the list of branches that auto deploy prebuilts  -----"
-          echo ""
-          echo "1. Go to: ${{ github.server_url }}/${{ github.repository }}/settings/variables/actions/AUTO_DEPLOY_PREBUILT_BRANCHES"
-          echo "2. Current value: ${{ vars.AUTO_DEPLOY_PREBUILT_BRANCHES }}"
-          echo "3. Update as needed (JSON array with no spaces)"
+            "${{ needs.prepare_strategy.outputs.new_branch }}" \
+            "${{ needs.prepare_strategy.outputs.version }}" \
+            "https://x-access-token:${{github.token}}@github.com/sunnypilot/sunnypilot.git" \
+            "${{ needs.prepare_strategy.outputs.extra_version_identifier }}"
 
       - name: Tag ${{ needs.prepare_strategy.outputs.environment }}
         if: ${{ needs.prepare_strategy.outputs.is_stable_branch == 'true' && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')) }}
         run: |
             TAG="${{ needs.prepare_strategy.outputs.environment }}/${{ needs.prepare_strategy.outputs.version }}/${{ needs.prepare_strategy.outputs.build }}"
-            git tag -f -a ${TAG} -m "${{ needs.prepare_strategy.outputs.environment }} @ ${{ needs.prepare_strategy.outputs.version }} of build ${{ needs.build.outputs.build }}."
+            git tag -f -a ${TAG} -m "${{ needs.prepare_strategy.outputs.environment }} @ ${{ needs.prepare_strategy.outputs.version }} of build ${{ needs.prepare_strategy.outputs.build }}."
             git push -f origin ${TAG}
 
   publish_chestnut:
@@ -923,11 +573,12 @@ jobs:
           mkdir -p ${{ env.OUTPUT_DIR }}
           tar xzf prebuilt.tar.gz -C ${{ env.OUTPUT_DIR }}
 
-      - name: Download model chunks from HF
-        uses: ./.github/workflows/download-hf-model-chunks
+      - name: Download models from HF
+        uses: ./.github/workflows/download-hf-model
         with:
           hf_repo: sunnypilot/sunnypilot_models_v1
           dest_dir: ${{ env.OUTPUT_DIR }}/openpilot/selfdrive/modeld/models
+          tinygrad_ref: ${{ needs.prepare_dm_model.outputs.tinygrad_ref }}
           models: |
             [
               {"hf_path": "models/defaults/small", "onnx_hash": "${{ needs.prepare_small_model.outputs.driving_onnx_sha256 }}", "canonical": "driving_tinygrad.pkl"},
@@ -943,8 +594,14 @@ jobs:
       - name: Publish chestnut branch
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           CHESTNUT_BRANCH="${{ needs.prepare_strategy.outputs.new_branch }}-chestnut"
+          cp .lfsconfig "${{ env.OUTPUT_DIR }}/"
+          echo 'openpilot/selfdrive/modeld/models/big_*_tinygrad.pkl filter=lfs diff=lfs merge=lfs -text' > "${{ env.OUTPUT_DIR }}/.gitattributes"
+          git lfs install
+          git config --global credential.helper store
+          echo "https://user:${HF_TOKEN}@huggingface.co" > ~/.git-credentials
 
           ${{ env.CI_DIR }}/publish.sh \
             "${{ github.workspace }}" \
@@ -967,7 +624,6 @@ jobs:
     if: ${{ (always() && !cancelled() && !failure())
       && needs.publish.result == 'success'
       && (!contains(github.event_name, 'pull_request') || (github.event.action == 'labeled' && github.event.label.name == 'prebuilt'))
-      && vars.DEV_FEEDBACK_NOTIFICATION_BRANCHES_V2 != ''
       && (fromJSON(vars.DEV_FEEDBACK_NOTIFICATION_BRANCHES_V2)[github.head_ref || github.ref_name] != null) }}
     steps:
       - uses: actions/checkout@v4
@@ -977,7 +633,6 @@ jobs:
       - name: Prepare notification message
         id: message
         run: |
-          TEMPLATE='${{ vars.DISCOURSE_GENERAL_UPDATE_NOTICE }}'
           export VERSION="${{ needs.prepare_strategy.outputs.version }}"
           export branch_name="${{ env.SOURCE_BRANCH }}"
           export new_branch="${{ needs.prepare_strategy.outputs.new_branch }}"
@@ -986,7 +641,7 @@ jobs:
           export commit_short_sha="${commit_short_sha:0:7}"
           export extra_version_identifier="${{ needs.prepare_strategy.outputs.extra_version_identifier || github.run_number }}"
           export PUBLIC_REPO_URL="${{ env.PUBLIC_REPO_URL }}"
-          export chestnut_branch="${{ needs.prepare_chestnut.result == 'success' && format('{0}-chestnut', needs.build.outputs.new_branch) || '' }}"
+          export chestnut_branch="${{ needs.prepare_chestnut.result == 'success' && format('{0}-chestnut', needs.prepare_strategy.outputs.new_branch) || '' }}"
 
           MESSAGE=$(cat << 'EOF' | envsubst
           ${{ vars.DISCOURSE_GENERAL_UPDATE_NOTICE }}
