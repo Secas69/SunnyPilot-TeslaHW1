@@ -38,6 +38,11 @@ function install_linux_deps() {
     fi
   done
 
+  # pandad links libusb for external USB pandas, so the headers have to be there too
+  if [[ "$missing_linux_deps" -eq 0 ]] && ! (echo '#include <libusb-1.0/libusb.h>' | gcc -E -x c - > /dev/null 2>&1); then
+    missing_linux_deps=1
+  fi
+
   # ------------------------------------------------
   # dependencies should never be added to this list.
   # these are only for inflating bare docker images
@@ -52,16 +57,16 @@ function install_linux_deps() {
     echo "[ ] system packages already installed t=$SECONDS"
   elif command -v apt-get > /dev/null 2>&1; then
     "${SUDO[@]}" apt-get update
-    "${SUDO[@]}" apt-get install -y --no-install-recommends ca-certificates build-essential curl libcurl4-openssl-dev locales git xclip wl-clipboard
+    "${SUDO[@]}" apt-get install -y --no-install-recommends ca-certificates build-essential curl libcurl4-openssl-dev libusb-1.0-0-dev locales git xclip wl-clipboard
   elif command -v dnf > /dev/null 2>&1; then
-    "${SUDO[@]}" dnf install -y ca-certificates gcc gcc-c++ make curl libcurl-devel glibc-langpack-en git
+    "${SUDO[@]}" dnf install -y ca-certificates gcc gcc-c++ make curl libcurl-devel libusb1-devel glibc-langpack-en git
   elif command -v yum > /dev/null 2>&1; then
-    "${SUDO[@]}" yum install -y ca-certificates gcc gcc-c++ make curl libcurl-devel glibc-langpack-en git
+    "${SUDO[@]}" yum install -y ca-certificates gcc gcc-c++ make curl libcurl-devel libusb1-devel glibc-langpack-en git
   elif command -v pacman > /dev/null 2>&1; then
-    "${SUDO[@]}" pacman -Syu --noconfirm --needed base-devel ca-certificates curl git
+    "${SUDO[@]}" pacman -Syu --noconfirm --needed base-devel ca-certificates curl libusb git
   elif command -v zypper > /dev/null 2>&1; then
     "${SUDO[@]}" zypper --non-interactive refresh
-    "${SUDO[@]}" zypper --non-interactive install ca-certificates gcc gcc-c++ make curl libcurl-devel glibc-locale git
+    "${SUDO[@]}" zypper --non-interactive install ca-certificates gcc gcc-c++ make curl libcurl-devel libusb-1_0-devel glibc-locale git
   elif command -v apk > /dev/null 2>&1; then
     "${SUDO[@]}" apk add --no-cache ca-certificates build-base curl curl-dev musl-locales git
   elif command -v xbps-install > /dev/null 2>&1; then
