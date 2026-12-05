@@ -56,10 +56,16 @@ class DeveloperLayoutSP(DeveloperLayout):
 
     self.prebuilt_toggle = toggle_item_sp(tr("Quickboot Mode"), "", param="QuickBootToggle", callback=self._on_prebuilt_toggled)
 
+    self.disable_update_gate_toggle = toggle_item_sp(
+      tr("Disable Update Gate"),
+      tr("sunnypilot normally refuses to start when it has not been able to check for updates for about 27 hours of driving and 84 drives. " +
+         "When enabled, that warning and the start block are disabled.<br>Updates are still checked and installed in the background."),
+      param="DisableUpdateGate", callback=self._on_disable_update_gate_toggled)
+
     self.error_log_btn = button_item(tr("Error Log"), tr("VIEW"), tr("View the error log for sunnypilot crashes."), callback=self._on_error_log_clicked)
 
     self.items: list = [self.show_advanced_controls, self.enable_github_runner_toggle, self.enable_copyparty_toggle, self.enable_pitstop_toggle,
-                         self.prebuilt_toggle, self.error_log_btn,]
+                         self.prebuilt_toggle, self.disable_update_gate_toggle, self.error_log_btn,]
 
   @staticmethod
   def _on_prebuilt_toggled(state):
@@ -68,6 +74,13 @@ class DeveloperLayoutSP(DeveloperLayout):
     else:
       os.remove(PREBUILT_PATH)
     ui_state.params.put_bool("QuickBootToggle", state)
+
+  @staticmethod
+  def _on_disable_update_gate_toggled(state: bool) -> None:
+    if state:
+      # clear the alerts that already block the start instead of waiting for the next updated pass
+      ui_state.params.remove("Offroad_ConnectivityNeeded")
+      ui_state.params.remove("Offroad_ConnectivityNeededPrompt")
 
   def _on_delete_confirm(self, result):
     if result == DialogResult.CONFIRM:
@@ -110,4 +123,11 @@ class DeveloperLayoutSP(DeveloperLayout):
 
     self.enable_copyparty_toggle.set_visible(show_advanced)
     self.enable_github_runner_toggle.set_visible(show_advanced and not self._is_release_branch)
+    self.disable_update_gate_toggle.set_visible(show_advanced)
+
+    # the offroad alert button can flip this param at runtime, keep the toggle in sync
+    gate_disabled = ui_state.params.get_bool("DisableUpdateGate")
+    if self.disable_update_gate_toggle.action_item.get_state() != gate_disabled:
+      self.disable_update_gate_toggle.action_item.set_state(gate_disabled)
+
     self.error_log_btn.set_visible(not self._is_release_branch)

@@ -142,3 +142,11 @@ sections:
       key: DisableUpdates
       equals: true
     - $ref: '#/macros/advanced_only'
+  - key: DisableUpdateGate
+    widget: toggle
+    title: Disable Update Gate
+    description: sunnypilot normally refuses to start when it has not been able to check for updates for about 27 hours of driving
+      and 84 drives. When enabled, that warning and the start block are disabled. Updates are still checked and installed in
+      the background.
+    enablement:
+    - $ref: '#/macros/advanced_only'

@@ -349,12 +349,17 @@ class Updater:
       else:
         extra_text = exception
       set_offroad_alert("Offroad_UpdateFailed", True, extra_text=extra_text)
-    elif failed_count > 0:
+    elif failed_count > 0 and not self.params.get_bool("DisableUpdateGate"):
       if dt_uptime_onroad > HOURS_NO_CONNECTIVITY_MAX and dt_route_count > ROUTES_NO_CONNECTIVITY_MAX:
         set_offroad_alert("Offroad_ConnectivityNeeded", True)
       elif dt_uptime_onroad > HOURS_NO_CONNECTIVITY_PROMPT and dt_route_count > ROUTES_NO_CONNECTIVITY_PROMPT:
         remaining = max(HOURS_NO_CONNECTIVITY_MAX - dt_uptime_onroad, 1)
         set_offroad_alert("Offroad_ConnectivityNeededPrompt", True, extra_text=f"{remaining} hour{'' if remaining == 1 else 's'}.")
+
+    # the user can disable the gate from the UI at any moment; never leave a stale alert behind
+    if self.params.get_bool("DisableUpdateGate"):
+      for alert in ("Offroad_ConnectivityNeeded", "Offroad_ConnectivityNeededPrompt"):
+        set_offroad_alert(alert, False)
 
   def check_for_update(self) -> None:
     cloudlog.info("checking for updates")

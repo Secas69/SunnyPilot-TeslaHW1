@@ -1,5 +1,6 @@
 import time
 import pyray as rl
+from collections.abc import Callable
 from enum import IntEnum
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.widgets.offroad_alerts import UpdateAlert, OffroadAlert
@@ -63,8 +64,18 @@ class HomeLayout(Widget):
     self._refresh()
 
   def _setup_callbacks(self):
+    def dismiss_offroad_alert():
+      # the alert list can change while the dialog is open (the gate button removes its own alert),
+      # so refresh before leaving the panel instead of waiting for the next periodic refresh
+      self._refresh()
+      self._set_state(HomeLayoutState.HOME)
+
     self.update_alert.set_dismiss_callback(lambda: self._set_state(HomeLayoutState.HOME))
-    self.offroad_alert.set_dismiss_callback(lambda: self._set_state(HomeLayoutState.HOME))
+    self.offroad_alert.set_dismiss_callback(dismiss_offroad_alert)
+
+  def set_toast_callback(self, callback: Callable[[str], None]):
+    # the toast itself is owned by MainLayout, so it survives the switch to the onroad view
+    self.offroad_alert.set_toast_callback(callback)
 
   def _set_state(self, state: HomeLayoutState):
     # propagate show/hide events

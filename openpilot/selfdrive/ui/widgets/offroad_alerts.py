@@ -90,9 +90,21 @@ class AbstractAlert(Widget, ABC):
     self.params = Params()
     self.has_reboot_btn = has_reboot_btn
     self.dismiss_callback: Callable | None = None
+    self.toast_callback: Callable[[str], None] | None = None
 
-    def snooze_callback():
-      self.params.put_bool("SnoozeUpdate", True)
+    def gate_button_callback():
+      if gui_app.sunnypilot_ui():
+        # permanently opt out of the update/connectivity start gate and clear the alerts
+        # that already block the start, instead of waiting for the next updated pass
+        self.params.put_bool("DisableUpdateGate", True)
+        self.params.remove("Offroad_ConnectivityNeeded")
+        self.params.remove("Offroad_ConnectivityNeededPrompt")
+        if self.toast_callback:
+          self.toast_callback("Update gate disabled. Re-enable it in Settings > Developer > Disable Update Gate " +
+                              "(Show Advanced Controls must be enabled).")
+      else:
+        # the plain openpilot UI has no settings entry for the gate, keep the upstream snooze
+        self.params.put_bool("SnoozeUpdate", True)
       if self.dismiss_callback:
         self.dismiss_callback()
 
@@ -103,8 +115,8 @@ class AbstractAlert(Widget, ABC):
 
     self.dismiss_btn = ActionButton(lambda: tr("Close"))
 
-    self.snooze_btn = ActionButton(lambda: tr("Snooze Update"), style=ButtonStyle.DARK)
-    self.snooze_btn.set_click_callback(snooze_callback)
+    self.gate_btn = ActionButton(lambda: "Fuck off" if gui_app.sunnypilot_ui() else tr("Snooze Update"), style=ButtonStyle.DARK)
+    self.gate_btn.set_click_callback(gate_button_callback)
 
     self.excessive_actuation_btn = ActionButton(lambda: tr("Acknowledge Excessive Actuation"), style=ButtonStyle.DARK, min_width=800)
     self.excessive_actuation_btn.set_click_callback(excessive_actuation_callback)
@@ -124,6 +136,9 @@ class AbstractAlert(Widget, ABC):
   def set_dismiss_callback(self, callback: Callable):
     self.dismiss_callback = callback
     self.dismiss_btn.set_click_callback(self.dismiss_callback)
+
+  def set_toast_callback(self, callback: Callable[[str], None]):
+    self.toast_callback = callback
 
   @abstractmethod
   def refresh(self) -> bool:
@@ -195,10 +210,10 @@ class AbstractAlert(Widget, ABC):
       self.excessive_actuation_btn.set_position(actuation_x, footer_y)
       self.excessive_actuation_btn.render()
 
-    elif self.snooze_btn.is_visible:
-      snooze_x = rect.x + rect.width - AlertConstants.MARGIN - self.snooze_btn.rect.width
-      self.snooze_btn.set_position(snooze_x, footer_y)
-      self.snooze_btn.render()
+    elif self.gate_btn.is_visible:
+      gate_btn_x = rect.x + rect.width - AlertConstants.MARGIN - self.gate_btn.rect.width
+      self.gate_btn.set_position(gate_btn_x, footer_y)
+      self.gate_btn.render()
 
 
 class OffroadAlert(AbstractAlert):
@@ -227,14 +242,14 @@ class OffroadAlert(AbstractAlert):
       if alert_data.visible:
         active_count += 1
 
-      if alert_data.key == "Offroad_ConnectivityNeeded" and alert_data.visible:
+      if alert_data.key in ("Offroad_ConnectivityNeeded", "Offroad_ConnectivityNeededPrompt") and alert_data.visible:
         connectivity_needed = True
 
       if alert_data.key == "Offroad_ExcessiveActuation" and alert_data.visible:
         excessive_actuation = True
 
     self.excessive_actuation_btn.set_visible(excessive_actuation)
-    self.snooze_btn.set_visible(connectivity_needed and not excessive_actuation)
+    self.gate_btn.set_visible(connectivity_needed and not excessive_actuation)
     return active_count
 
   def get_content_height(self) -> float:
