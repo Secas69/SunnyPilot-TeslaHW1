@@ -492,6 +492,27 @@ class Updater:
       for alert in ("Offroad_ConnectivityNeeded", "Offroad_ConnectivityNeededPrompt"):
         set_offroad_alert(alert, False)
 
+  def pending_state(self) -> str:
+    """What still has to happen before this checkout is on the target commit:
+
+    "installed" - BASEDIR itself is already target branch + head, nothing left to do.
+    "staged"    - a finalized candidate for the target waits to be swapped in at the next boot.
+    "fetch"     - nothing usable is staged, the candidate has to be provisioned.
+
+    Reconciling costs a full copy of the checkout plus a venv sync, which on AGNOS runs through the
+    root uv shim with UV_NO_CACHE=1 and therefore downloads every package again - so the loop must
+    not do it for the first two states."""
+    target = self.target_branch
+    if target not in self.branches:
+      return "fetch"  # unknown branch: let fetch_update surface the failure like before
+    head = self.branches[target]
+    if (self.get_branch(BASEDIR), self.get_commit_hash(BASEDIR)) == (target, head):
+      return "installed"
+    staged = Path(os.path.join(FINALIZED, ".overlay_consistent")).is_file()
+    if staged and (self.get_branch(FINALIZED), self.get_commit_hash(FINALIZED)) == (target, head):
+      return "staged"
+    return "fetch"
+
   def check_for_update(self) -> None:
     cloudlog.info("checking for updates")
 
@@ -523,6 +544,21 @@ class Updater:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
 
   def fetch_update(self) -> None:
+    pending = self.pending_state()
+    if pending == "installed":
+      # nothing to provision, and a leftover candidate from an earlier attempt must never be
+      # swapped in on top of an install that is already the target
+      set_consistent_flag(False)
+      cloudlog.info(f"nothing to fetch: installed checkout is already {self.target_branch} " +
+                    f"({self.branches[self.target_branch][:7]})")
+      return
+    if pending == "staged":
+      # a ready candidate for the target is already staged; leave it and its flag untouched so it
+      # is still swapped in at the next boot
+      cloudlog.info(f"nothing to fetch: {self.target_branch} ({self.branches[self.target_branch][:7]}) " +
+                    "is already finalized and waiting to be installed")
+      return
+
     cloudlog.info("attempting git fetch inside staging overlay")
 
     self.params.put("UpdaterState", "downloading...", block=True)
