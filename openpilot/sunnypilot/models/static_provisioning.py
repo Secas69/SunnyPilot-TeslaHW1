@@ -22,6 +22,7 @@ from pathlib import Path
 import requests
 from requests.exceptions import RequestException
 
+from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.file_chunker import get_chunk_name, get_manifest_path
@@ -110,6 +111,19 @@ def _exists_chunked(pkl_path: Path) -> bool:
   return os.path.isfile(get_manifest_path(str(pkl_path))) or pkl_path.is_file()
 
 
+def _running_model_path(checkout_dir: str, pkl_path: Path) -> Path | None:
+  """The same artifact inside the checkout that is currently RUNNING (BASEDIR), or None if
+  pkl_path isn't inside checkout_dir. Lets the caller tell "this update damaged a model the
+  car actually uses" apart from "this device never had that artifact": the legacy static pkls
+  are only produced by an explicit modeld SConscript build, so a device running the
+  ModelManager bundle runner (modeld_v2) simply has no driving/dmonitoring pkl at all, and
+  their absence there is a pre-existing provisioning state, not a regression of this update."""
+  try:
+    return Path(BASEDIR) / pkl_path.relative_to(Path(checkout_dir))
+  except ValueError:
+    return None
+
+
 # Substrings from tinygrad's AMD/PCIe device backend when chestnut hardware isn't
 # physically linked up - this is a hardware-availability failure, not a pickle/
 # tinygrad-version incompatibility, and can't be fixed by installing a different
@@ -151,12 +165,23 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
 
   On success, records a per-source outcome ("ok" = was already fine, "refreshed" =
   had to be re-fetched, "hardware_unavailable" = chestnut not linked, so unverified
-  either way) to the ModelStaticProvisioningStatus param, purely so pitstop can show
-  a "your default model was auto-repaired after the last update" transparency note.
-  Only written on success - a raised exception means this candidate never becomes
-  the running checkout, so there is nothing true to report yet."""
+  either way, "unused" = the running checkout doesn't carry this artifact at all) to the
+  ModelStaticProvisioningStatus param, purely so pitstop can show a "your default model
+  was auto-repaired after the last update" transparency note. Only written on success - a
+  raised exception means this candidate never becomes the running checkout, so there is
+  nothing true to report yet. A failed or absent artifact only ever fails the update if the
+  currently running checkout uses it: an artifact this install never had can't have been
+  broken by the update, and blocking every update over one (e.g. legacy pkls on a
+  bundle-runner device) is what turned a missing file into an unupdatable car."""
   from openpilot.selfdrive.modeld.helpers import modeld_pkl_path
   pkl_dir = Path(checkout_dir) / "openpilot/selfdrive/modeld/models"
+
+  # sync_venv() just ran: if the candidate still has no interpreter, it is not runnable and
+  # must never be marked ready to swap in - fail the update, not the car. This is the only
+  # environment assumption the checks below rely on.
+  python = Path(checkout_dir) / ".venv" / "bin" / "python3"
+  if not python.is_file():
+    raise ModelProvisioningError(f"{python} missing after sync_venv(); refusing to finalize an unstartable candidate")
 
   targets = [(Path(modeld_pkl_path(False)).name, _LOAD_DRIVING, "small"),
              ("dmonitoring_model_tinygrad.pkl", _LOAD_DM, "dm")]
@@ -179,6 +204,17 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
       # optional (modeld falls back to small), so record it rather than failing the update.
       cloudlog.error(f"{pkl_path} missing/incompatible; needs an on-device chestnut compile, not refreshing from manifest")
       outcomes[kind] = "failed"
+      continue
+
+    running_path = _running_model_path(checkout_dir, pkl_path)
+    # None (artifact path not under checkout_dir) deliberately fails closed: it falls through
+    # to the repair path below instead of being treated as "absent", so an unexpected layout
+    # can only ever block the update, never silently skip a model the car needs.
+    if running_path is not None and not _exists_chunked(running_path):
+      # an artifact the running install never had can't have been broken by this update
+      # (the legacy static pkls are unused, and unbuilt, on a bundle-runner device)
+      cloudlog.info(f"{pkl_path}: unusable and no {fname} in the running checkout either; not an update regression, skipping")
+      outcomes[kind] = "unused"
       continue
 
     cloudlog.warning(f"{pkl_path} missing/incompatible with new tinygrad pin; refreshing from '{kind}' manifest")
