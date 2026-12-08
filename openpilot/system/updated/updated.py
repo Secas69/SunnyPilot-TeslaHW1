@@ -234,19 +234,38 @@ def _rewrite_staging_prefix(staging_dir: str, final_dir: str) -> None:
   cloudlog.info(f"rewrote the staging path in {rewritten} venv files for {final_dir}")
 
 
-def _take_ownership(venv_dir: str) -> None:
-  """Hand a root-owned venv back to the user running this checkout.
+def _first_foreign_owned(path: str, uid: int) -> str | None:
+  """First entry under path not owned by uid, or None. One walk, early exit."""
+  for root, dirs, files in os.walk(path):
+    for name in dirs + files:
+      entry = os.path.join(root, name)
+      try:
+        if os.lstat(entry).st_uid != uid:
+          return entry
+      except OSError:
+        continue
+  return None
 
-  AGNOS ships uv as a shim (/usr/comma/shims/uv) that runs the real binary under `sudo`, so a
-  candidate venv provisioned there is owned by root while /data/openpilot belongs to the user
-  running openpilot. Left as is, the path rewrite below - and every later sync from the same user -
-  hits EACCES."""
+
+def _take_ownership(candidate_dir: str) -> None:
+  """Hand a root-owned update candidate back to the user running this checkout.
+
+  AGNOS ships uv as a shim (/usr/comma/shims/uv) that runs the real binary under `sudo`, so
+  provisioning a candidate leaves root-owned files behind: inside the .venv it syncs, and the
+  *.egg-info/ build metadata that editable installs drop into the path sources (msgq, opendbc,
+  panda, rednose, teleoprtc, tinygrad). /data/openpilot belongs to the user running openpilot, so
+  the candidate must too - otherwise the path rewrite hits EACCES, and neither this nor the next
+  finalize can clean the candidate up again. Note that copytree creates the directories as us, so
+  ownership has to be checked per entry, not on the top-level inode."""
   uid, gid = os.getuid(), os.getgid()
-  st = os.stat(venv_dir)
-  if st.st_uid == uid and st.st_gid == gid:
+  foreign = _first_foreign_owned(candidate_dir, uid)
+  if foreign is None:
     return
-  cloudlog.info(f"{venv_dir} is owned by {st.st_uid}:{st.st_gid}, taking it back for {uid}:{gid}")
-  run(["sudo", "-n", "chown", "-R", f"{uid}:{gid}", venv_dir])
+  cloudlog.info(f"{candidate_dir} was partly provisioned as root ({foreign}), taking it back for {uid}:{gid}")
+  run(["sudo", "-n", "chown", "-R", f"{uid}:{gid}", candidate_dir])
+  still_foreign = _first_foreign_owned(candidate_dir, uid)
+  if still_foreign is not None:
+    raise RuntimeError(f"{candidate_dir} still has files not owned by {uid} after chown: {still_foreign}")
 
 
 def sync_venv(target_dir: str) -> None:
@@ -283,7 +302,7 @@ def sync_venv(target_dir: str) -> None:
   # neither the freshly provisioned venv nor uv's editable installs survive that move unchanged.
   # Fix up the paths before this candidate can be marked ready.
   if os.path.isdir(venv_dir):
-    _take_ownership(venv_dir)
+    _take_ownership(target_dir)
     _rewrite_staging_prefix(target_dir, BASEDIR)
 
   # uv can exit 0 without leaving a usable interpreter behind; a candidate like that must never
@@ -302,8 +321,16 @@ def finalize_update() -> None:
   set_consistent_flag(False)
 
   # Copy the merged overlay view and set the update ready flag
-  if os.path.exists(FINALIZED):
-    shutil.rmtree(FINALIZED)
+  if os.path.lexists(FINALIZED):
+    try:
+      shutil.rmtree(FINALIZED)
+    except OSError:
+      # a candidate provisioned through the root uv shim can leave files we cannot unlink; the
+      # next attempt must still start from a clean slate
+      cloudlog.warning(f"could not remove {FINALIZED} as {os.getuid()}, removing it with sudo")
+      run(["sudo", "-n", "rm", "-rf", FINALIZED])
+    if os.path.lexists(FINALIZED):
+      raise RuntimeError(f"could not remove the previous update candidate at {FINALIZED}")
   shutil.copytree(OVERLAY_MERGED, FINALIZED, symlinks=True)
 
   run(["git", "reset", "--hard"], FINALIZED)
