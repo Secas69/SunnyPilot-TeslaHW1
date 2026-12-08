@@ -28,6 +28,10 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.file_chunker import get_chunk_name, get_manifest_path
 from openpilot.sunnypilot.models.helpers import _verify_file
 
+# The venv baked into AGNOS for -prebuilt deploys; launch_chffrplus.sh falls back to it when a
+# checkout carries no .venv of its own, so a candidate with neither is the only unstartable case.
+SHARED_VENV_PYTHON = "/usr/local/venv/bin/python3"
+
 DEFAULT_MODELS_MANIFEST_URLS = {
   "small": "https://huggingface.co/datasets/sunnypilot/sunnypilot_models_v1/resolve/main/models/defaults/small/default_models.json",
   "dm": "https://huggingface.co/datasets/sunnypilot/sunnypilot_models_v1/resolve/main/models/defaults/dm/default_models.json",
@@ -176,12 +180,13 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
   from openpilot.selfdrive.modeld.helpers import modeld_pkl_path
   pkl_dir = Path(checkout_dir) / "openpilot/selfdrive/modeld/models"
 
-  # sync_venv() just ran: if the candidate still has no interpreter, it is not runnable and
-  # must never be marked ready to swap in - fail the update, not the car. This is the only
-  # environment assumption the checks below rely on.
+  # sync_venv() just ran: if the candidate has no interpreter of its own and the shared AGNOS
+  # venv is missing too, it is not runnable and must never be marked ready to swap in - fail
+  # the update, not the car. This is the only environment assumption the checks below rely on.
   python = Path(checkout_dir) / ".venv" / "bin" / "python3"
-  if not python.is_file():
-    raise ModelProvisioningError(f"{python} missing after sync_venv(); refusing to finalize an unstartable candidate")
+  if not python.is_file() and not Path(SHARED_VENV_PYTHON).is_file():
+    raise ModelProvisioningError(f"{python} missing after sync_venv() and no {SHARED_VENV_PYTHON} either; " +
+                                 "refusing to finalize an unstartable candidate")
 
   targets = [(Path(modeld_pkl_path(False)).name, _LOAD_DRIVING, "small"),
              ("dmonitoring_model_tinygrad.pkl", _LOAD_DM, "dm")]

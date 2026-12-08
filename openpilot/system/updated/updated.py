@@ -29,6 +29,18 @@ FINALIZED = os.path.join(STAGING_ROOT, "finalized")
 
 OVERLAY_INIT = Path(os.path.join(BASEDIR, ".overlay_init"))
 
+# The venv baked into AGNOS for -prebuilt deploys, also used as launch_chffrplus.sh's fallback
+# when a checkout has no .venv of its own.
+SHARED_VENV = "/usr/local/venv"
+# uv resolves dependencies and downloads wheels for --all-extras; generous, but never forever.
+UV_SYNC_TIMEOUT = 60 * 30
+# env vars that must not leak into the candidate's uv run: VIRTUAL_ENV* would target the venv we
+# are running in, and AGNOS exports UV_PYTHON_PREFERENCE=only-system (/etc/profile), which makes
+# uv refuse to download the interpreter .python-version pins. Let pyproject.toml's
+# python-preference = "only-managed" apply, so uv provisions into UV_PYTHON_INSTALL_DIR
+# (/data/uv_python, persistent) instead of the AGNOS system python.
+UV_SYNC_ENV_DROP = ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "UV_PYTHON_PREFERENCE")
+
 # do not allow to engage after this many hours onroad and this many routes
 HOURS_NO_CONNECTIVITY_MAX = 27
 ROUTES_NO_CONNECTIVITY_MAX = 84
@@ -66,8 +78,10 @@ def write_time_to_param(params, param) -> None:
   t = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
   params.put(param, t, block=True)
 
-def run(cmd: list[str], cwd: str | None = None) -> str:
-  return subprocess.check_output(cmd, cwd=cwd, stderr=subprocess.STDOUT, encoding='utf8')
+def run(cmd: list[str], cwd: str | None = None, env: dict[str, str] | None = None,
+        timeout: float | None = None) -> str:
+  return subprocess.check_output(cmd, cwd=cwd, stderr=subprocess.STDOUT, encoding='utf8',
+                                 env=env, timeout=timeout)
 
 
 def set_consistent_flag(consistent: bool) -> None:
@@ -172,13 +186,67 @@ def init_overlay() -> None:
   cloudlog.info(f"git diff output:\n{git_diff}")
 
 
+def _rewrite_staging_prefix(staging_dir: str, final_dir: str) -> None:
+  """Rewrite the path this candidate is staged at into the path it will be moved to.
+
+  launch_chffrplus.sh moves the finished candidate from STAGING_ROOT/finalized onto BASEDIR, but
+  neither a uv venv nor uv's editable installs are relocatable: bin/activate, every console-script
+  shebang, the .pth of the root project and the finder MAPPING of msgq/opendbc/panda/rednose/
+  teleoprtc/tinygrad all embed the absolute path they were created under. Left alone, scons (the
+  boot-time build) cannot start after the swap and `import panda`, which only resolves through its
+  editable finder, dies with it. Only the files that can carry the path are touched; symlinks
+  (bin/python3 -> the interpreter, which does not move) are left alone."""
+  src = os.path.abspath(staging_dir).encode()
+  dst = os.path.abspath(final_dir).encode()
+  if src == dst:
+    return
+
+  venv = Path(staging_dir) / ".venv"
+  targets = {p for p in (venv / "bin").glob("*") if p.is_file() and not p.is_symlink()}
+  for site_packages in venv.glob("lib/python*/site-packages"):
+    targets |= {p for p in site_packages.glob("*.pth") if p.is_file() and not p.is_symlink()}
+    targets |= {p for p in site_packages.glob("__editable__*") if p.is_file() and not p.is_symlink()}
+
+  rewritten = 0
+  for path in targets:
+    try:
+      data = path.read_bytes()
+    except OSError:
+      cloudlog.warning(f"could not read {path} while rewriting the staging path")
+      continue
+    if src not in data:
+      continue
+    if b"\0" in data[:4096]:
+      cloudlog.warning(f"not rewriting the staging path in binary file {path}")
+      continue
+    # write out of place: uv hardlinks installed files from UV_CACHE_DIR, so writing through the
+    # link would corrupt the cached copy for every later sync. Fresh mtime on purpose - a stale
+    # __pycache__ entry with the same size and mtime would survive the content change.
+    tmp = path.with_name(path.name + ".rewrite")
+    try:
+      tmp.write_bytes(data.replace(src, dst))
+      os.chmod(tmp, path.stat().st_mode & 0o7777)
+      os.replace(tmp, path)
+    except OSError:
+      tmp.unlink(missing_ok=True)
+      raise
+    rewritten += 1
+  cloudlog.info(f"rewrote the staging path in {rewritten} venv files for {final_dir}")
+
+
 def sync_venv(target_dir: str) -> None:
   """Ensure target_dir's own .venv matches its own uv.lock/pyproject.toml, so the
   candidate that gets swapped in at BASEDIR is runnable with zero network access at
   car-start time. Must be called against the update candidate's own path, never
   BASEDIR - this provisions the NEW checkout, not the one currently running."""
   if shutil.which("uv") is None:
+    # prebuilt-style installs run on the shared read-only venv and never provision their own;
+    # only fail if there would be no interpreter at all.
+    if os.path.isfile(os.path.join(SHARED_VENV, "bin", "python3")):
+      cloudlog.warning(f"uv not found on PATH; candidate keeps running on the shared {SHARED_VENV}")
+      return
     raise RuntimeError("uv not found on PATH; cannot provision venv for update candidate")
+  venv_dir = os.path.join(target_dir, ".venv")
   cloudlog.info(f"syncing venv for update candidate at {target_dir}")
   # --all-extras, matching tools/setup_dependencies.sh: a bare `uv sync` (just the
   # "standalone" default group) covers the driving stack's own imports, but
@@ -186,7 +254,26 @@ def sync_venv(target_dir: str) -> None:
   # `prebuilt` is absent - needs the "tools" extra too (comma-deps-ncurses, imgui,
   # ...) to build at all. Confirmed on-device: a narrower sync here left the device
   # stuck on a "failed to build" screen with ModuleNotFoundError: ncurses.
-  run(["uv", "sync", "--frozen", "--all-extras"], target_dir)
+  #
+  # `uv sync` provisions $VIRTUAL_ENV whenever it is set, and this process always inherits
+  # the venv the device booted with (launch_chffrplus.sh activates it before starting the
+  # manager). Passing that through turned the sync into a silent no-op against
+  # /usr/local/venv - complete and read-only - which exited 0 without ever creating the
+  # candidate's own .venv, so no update could finalize. Point uv at the candidate instead.
+  env = {k: v for k, v in os.environ.items() if k not in UV_SYNC_ENV_DROP}
+  env["UV_PROJECT_ENVIRONMENT"] = venv_dir
+  run(["uv", "sync", "--frozen", "--all-extras"], target_dir, env=env, timeout=UV_SYNC_TIMEOUT)
+
+  # The candidate is staged here and only later moved to BASEDIR by launch_chffrplus.sh, but
+  # neither the freshly provisioned venv nor uv's editable installs survive that move unchanged.
+  # Fix up the paths before this candidate can be marked ready.
+  _rewrite_staging_prefix(target_dir, BASEDIR)
+
+  # uv can exit 0 without leaving a usable interpreter behind; a candidate like that must never
+  # be marked ready to swap in.
+  python = os.path.join(venv_dir, "bin", "python3")
+  if not os.path.isfile(python):
+    raise RuntimeError(f"uv sync left no interpreter at {python}; refusing this update candidate")
 
 
 def finalize_update() -> None:
