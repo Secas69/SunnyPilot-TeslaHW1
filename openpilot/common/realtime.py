@@ -33,9 +33,25 @@ def drop_realtime() -> None:
     os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
 
 
+_AFFINITY_WARNED: set[tuple[int, ...]] = set()
+
+
 def set_core_affinity(cores: list[int]) -> None:
-  if sys.platform == 'linux' and not PC:
+  if sys.platform != 'linux' or PC:
+    return
+  try:
     os.sched_setaffinity(0, cores)
+  except OSError as e:
+    # AGNOS powers the big cores down while the car is parked, and pinning to a core that is
+    # offline is EINVAL. A realtime process must not die over that - dmonitoringmodeld starting
+    # from the parked car's driver view did exactly that and the manager reported "Process Not
+    # Running", which blocks engaging. Staying on the current cores is also what ui.py already
+    # does by catching this itself; it retries every frame and moves once the core is back.
+    key = tuple(cores)
+    if key not in _AFFINITY_WARNED:
+      _AFFINITY_WARNED.add(key)
+      from openpilot.common.swaglog import cloudlog
+      cloudlog.warning(f"cannot pin to cores {cores} ({e}); staying on the current affinity")
 
 
 def config_realtime_process(cores: int | list[int], priority: int) -> None:
