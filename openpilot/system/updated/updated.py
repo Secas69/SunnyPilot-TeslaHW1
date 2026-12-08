@@ -234,6 +234,21 @@ def _rewrite_staging_prefix(staging_dir: str, final_dir: str) -> None:
   cloudlog.info(f"rewrote the staging path in {rewritten} venv files for {final_dir}")
 
 
+def _take_ownership(venv_dir: str) -> None:
+  """Hand a root-owned venv back to the user running this checkout.
+
+  AGNOS ships uv as a shim (/usr/comma/shims/uv) that runs the real binary under `sudo`, so a
+  candidate venv provisioned there is owned by root while /data/openpilot belongs to the user
+  running openpilot. Left as is, the path rewrite below - and every later sync from the same user -
+  hits EACCES."""
+  uid, gid = os.getuid(), os.getgid()
+  st = os.stat(venv_dir)
+  if st.st_uid == uid and st.st_gid == gid:
+    return
+  cloudlog.info(f"{venv_dir} is owned by {st.st_uid}:{st.st_gid}, taking it back for {uid}:{gid}")
+  run(["sudo", "-n", "chown", "-R", f"{uid}:{gid}", venv_dir])
+
+
 def sync_venv(target_dir: str) -> None:
   """Ensure target_dir's own .venv matches its own uv.lock/pyproject.toml, so the
   candidate that gets swapped in at BASEDIR is runnable with zero network access at
@@ -267,13 +282,15 @@ def sync_venv(target_dir: str) -> None:
   # The candidate is staged here and only later moved to BASEDIR by launch_chffrplus.sh, but
   # neither the freshly provisioned venv nor uv's editable installs survive that move unchanged.
   # Fix up the paths before this candidate can be marked ready.
-  _rewrite_staging_prefix(target_dir, BASEDIR)
+  if os.path.isdir(venv_dir):
+    _take_ownership(venv_dir)
+    _rewrite_staging_prefix(target_dir, BASEDIR)
 
   # uv can exit 0 without leaving a usable interpreter behind; a candidate like that must never
   # be marked ready to swap in.
   python = os.path.join(venv_dir, "bin", "python3")
-  if not os.path.isfile(python):
-    raise RuntimeError(f"uv sync left no interpreter at {python}; refusing this update candidate")
+  if not (os.path.isfile(python) and os.access(python, os.X_OK)):
+    raise RuntimeError(f"uv sync left no runnable interpreter at {python}; refusing this update candidate")
 
 
 def finalize_update() -> None:
