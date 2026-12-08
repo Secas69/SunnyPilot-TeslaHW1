@@ -4,6 +4,8 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import time
+
 import pyray as rl
 
 
@@ -53,10 +55,16 @@ class SunnylinkInfo(Widget):
     self.sponsor_text.render()
 
 class SunnylinkLayoutMici(NavScroller):
+  # the backup manager consumes a request on its next loop, but a request that is never picked up
+  # (sunnylink not ready, manager not running) must not keep the buttons disabled forever
+  REQUEST_TIMEOUT_NS = 120 * 1_000_000_000
+
   def __init__(self):
     super().__init__()
     self._restore_in_progress = False
     self._backup_in_progress = False
+    self._backup_request_time = 0
+    self._restore_request_time = 0
     self._sunnylink_enabled = ui_state.params.get("SunnylinkEnabled")
 
     self._sunnylink_info = SunnylinkInfo()
@@ -155,13 +163,30 @@ class SunnylinkLayoutMici(NavScroller):
 
   def _backup_handler(self):
     self._backup_in_progress = True
+    self._backup_request_time = time.monotonic_ns()
     self._backup_btn.set_enabled(False)
     ui_state.params.put_bool("BackupManager_CreateBackup", True)
 
   def _restore_handler(self):
     self._restore_in_progress = True
+    self._restore_request_time = time.monotonic_ns()
     self._restore_btn.set_enabled(False)
     ui_state.params.put("BackupManager_RestoreVersion", "latest")
+
+  @staticmethod
+  def _request_finished(param: str, request_time: int) -> bool:
+    # The manager removes the request param once it consumed the request and reports the terminal
+    # status with a newer message, so a finished status from before the request is a stale result
+    # of an earlier operation.
+    return (ui_state.params.get(param) is None and
+            ui_state.sm.logMonoTime.get("backupManagerSP", 0) > request_time)
+
+  def _request_expired(self, request_time: int) -> bool:
+    # The manager reports its status once per loop, so a silent channel means it is not running
+    # (sunnylink not ready, onroad, crashed) and would never pick the request up.
+    now = time.monotonic_ns()
+    last_status = ui_state.sm.logMonoTime.get("backupManagerSP", 0)
+    return now - request_time > self.REQUEST_TIMEOUT_NS and now - last_status > self.REQUEST_TIMEOUT_NS
 
   def handle_backup_restore_progress(self):
     sunnylink_backup_manager = ui_state.sm["backupManagerSP"]
@@ -175,47 +200,62 @@ class SunnylinkLayoutMici(NavScroller):
       self._restore_btn.set_enabled(False)
       self._backup_btn.set_enabled(False)
 
-      if backup_status == custom.BackupManagerSP.Status.inProgress:
-        self._backup_in_progress = True
-        self._backup_btn.set_text(tr("backing up"))
-        text = tr(f"{backup_progress}%")
-        self._backup_btn.set_value(text)
+      in_progress = backup_status == custom.BackupManagerSP.Status.inProgress
+      finished = not in_progress and self._request_finished("BackupManager_CreateBackup", self._backup_request_time)
+      expired = self._request_expired(self._backup_request_time)
 
-      elif backup_status == custom.BackupManagerSP.Status.failed:
+      if not finished and not expired:
+        self._backup_btn.set_text(tr("backing up"))
+        self._backup_btn.set_value(tr(f"{backup_progress}%") if in_progress else "")
+
+      elif finished and backup_status == custom.BackupManagerSP.Status.failed:
         self._backup_in_progress = False
         self._backup_btn.set_enabled(not ui_state.is_onroad())
         self._backup_btn.set_text(tr("backup"))
         self._backup_btn.set_value(tr("failed"))
+        gui_app.push_widget(BigDialog(title=tr("unable to back up"), description="try again later."))
 
-      elif (backup_status == custom.BackupManagerSP.Status.completed or
-            (backup_status == custom.BackupManagerSP.Status.idle and backup_progress == 100.0)):
+      elif finished and backup_status == custom.BackupManagerSP.Status.completed:
         self._backup_in_progress = False
         gui_app.push_widget(BigDialog(title=tr("settings backed up"), description=""))
+        self._backup_btn.set_enabled(not ui_state.is_onroad())
+
+      else:
+        # the request was never picked up or its result was lost, cancel it and allow a retry
+        ui_state.params.remove("BackupManager_CreateBackup")
+        self._backup_in_progress = False
         self._backup_btn.set_enabled(not ui_state.is_onroad())
 
     elif self._restore_in_progress:
       self._restore_btn.set_enabled(False)
       self._backup_btn.set_enabled(False)
 
-      if restore_status == custom.BackupManagerSP.Status.inProgress:
-        self._restore_in_progress = True
-        self._restore_btn.set_text(tr("restoring"))
-        text = tr(f"{restore_progress}%")
-        self._restore_btn.set_value(text)
+      in_progress = restore_status == custom.BackupManagerSP.Status.inProgress
+      finished = not in_progress and self._request_finished("BackupManager_RestoreVersion", self._restore_request_time)
+      expired = self._request_expired(self._restore_request_time)
 
-      elif restore_status == custom.BackupManagerSP.Status.failed:
+      if not finished and not expired:
+        self._restore_btn.set_text(tr("restoring"))
+        self._restore_btn.set_value(tr(f"{restore_progress}%") if in_progress else "")
+
+      elif finished and restore_status == custom.BackupManagerSP.Status.failed:
         self._restore_in_progress = False
         self._restore_btn.set_enabled(not ui_state.is_onroad())
         self._restore_btn.set_text(tr("restore"))
         self._restore_btn.set_value(tr("failed"))
         gui_app.push_widget(BigDialog(title=tr("unable to restore"), description="try again later."))
 
-      elif (restore_status == custom.BackupManagerSP.Status.completed or
-            (restore_status == custom.BackupManagerSP.Status.idle and restore_progress == 100.0)):
+      elif finished and restore_status == custom.BackupManagerSP.Status.completed:
         self._restore_in_progress = False
         gui_app.push_widget(BigConfirmationDialog(
           title="slide to restart", icon=gui_app.texture("icons_mici/settings/device/reboot.png", 64, 64),
           confirm_callback=lambda: gui_app.request_close()))
+
+      else:
+        # the request was never picked up or its result was lost, cancel it and allow a retry
+        ui_state.params.remove("BackupManager_RestoreVersion")
+        self._restore_in_progress = False
+        self._restore_btn.set_enabled(not ui_state.is_onroad())
 
     else:
       can_enable = self._sunnylink_enabled and not ui_state.is_onroad()
