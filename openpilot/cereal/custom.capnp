@@ -504,7 +504,16 @@ struct CustomReserved12 @0x9ccdc8676701b412 {
 struct CustomReserved13 @0xcd96dafb67a082d0 {
 }
 
-struct CustomReserved14 @0xb057204d7deadf3f {
+struct SpeedLimitReading @0xb057204d7deadf3f {
+  # used to be CustomReserved14: a camera speed limit sign reading, published by
+  # openpilot/sunnypilot/speed_limit_reader. Speeds are m/s, like every other speed limit source.
+  frameId @0 :Float32;
+  mode @1 :Float32;
+  nextFrameId @2 :Float32;
+  nextMode @3 :Float32;
+  signAgreement @4 :Float32;
+  signSpeedLimit @5 :Float32;
+  speedLimit @6 :Float32;
 }
 
 struct CustomReserved15 @0xbd443b539493bc68 {

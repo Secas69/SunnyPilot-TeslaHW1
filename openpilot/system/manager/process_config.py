@@ -68,6 +68,10 @@ def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
 def only_offroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not started
 
+def slc_reader(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # the camera speed limit sign reader only has something to do while the FrogPilot controller is enabled
+  return started and params.get_bool("SLCEnabled")
+
 def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsLiveStreaming")
 
@@ -142,6 +146,8 @@ procs = [
   PythonProcess("calibrationd", "openpilot.selfdrive.locationd.calibrationd", only_onroad),
   PythonProcess("torqued", "openpilot.selfdrive.locationd.torqued", only_onroad),
   PythonProcess("controlsd", "openpilot.selfdrive.controls.controlsd", and_(not_joystick, iscar)),
+  PythonProcess("speed_limit_reader", "openpilot.sunnypilot.speed_limit_reader.reader", slc_reader, enabled=not PC,
+                 restart_if_crash=True),
   PythonProcess("joystickd", "openpilot.tools.joystick.joystickd", or_(joystick, notcar)),
   PythonProcess("selfdrived", "openpilot.selfdrive.selfdrived.selfdrived", only_onroad),
   PythonProcess("card", "openpilot.selfdrive.car.card", only_onroad),
