@@ -35,8 +35,8 @@ This fork has exactly two branches:
 
 | Branch | Content |
 |--------|---------|
-| `master` | sunnypilot `master` + the Tesla HW1 changes. Use this on the car. |
-| `dev` | Same as `master` right now. This is where new work lands first; merge `dev` into `master` once it has been driven. |
+| `master` | sunnypilot `master` + the Tesla HW1 changes. Dosnt work right now. |
+| `dev` | should work but idk  |
 
 Both are buildable source branches (`op build` on the device). There are no `*-prebuilt` branches:
 sunnypilot's own `dev`/`staging` branches are generated snapshots with vendored submodules and
