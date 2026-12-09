@@ -53,6 +53,8 @@ class VCruiseHelperSP:
     self.short_increment = self.params.get("CustomAccShortPressIncrement", return_default=True)
     self.long_increment = self.params.get("CustomAccLongPressIncrement", return_default=True)
 
+    self.slc_owns_set_speed = self.params.get_bool("SLCEnabled") and not self.params.get_bool("SLCTestInfo")
+
     self.enable_button_timers = CRUISE_BUTTON_TIMER
 
     # Speed Limit Assist
@@ -66,6 +68,8 @@ class VCruiseHelperSP:
     self.req_minus = False
 
   def read_custom_set_speed_params(self) -> None:
+    # read on the 10 Hz parameter thread, not in the car state loop
+    self.slc_owns_set_speed = self.params.get_bool("SLCEnabled") and not self.params.get_bool("SLCTestInfo")
     self.custom_acc_enabled = self.params.get_bool("CustomAccIncrementsEnabled")
     self.short_increment = self.params.get("CustomAccShortPressIncrement", return_default=True)
     self.long_increment = self.params.get("CustomAccLongPressIncrement", return_default=True)
@@ -131,8 +135,9 @@ class VCruiseHelperSP:
     return False
 
   def update_speed_limit_assist_v_cruise_non_pcm(self) -> None:
-    if self.sla_state in SLA_ACTIVE_STATES and (self.prev_sla_state not in SLA_ACTIVE_STATES or
-                                                self.update_speed_limit_final_last_changed):
+    # the FrogPilot speed limit controller owns the set speed while it is enabled and actuating
+    if not self.slc_owns_set_speed and self.sla_state in SLA_ACTIVE_STATES and (self.prev_sla_state not in SLA_ACTIVE_STATES or
+                                                                               self.update_speed_limit_final_last_changed):
       self.v_cruise_kph = np.clip(round(self.speed_limit_final_last_kph, 1), self.v_cruise_min, V_CRUISE_MAX)
 
     self.prev_sla_state = self.sla_state

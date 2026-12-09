@@ -15,6 +15,8 @@ from openpilot.sunnypilot.selfdrive.controls.lib.e2e_alerts_helper import E2EAle
 from openpilot.sunnypilot.selfdrive.controls.lib.smart_cruise_control.smart_cruise_control import SmartCruiseControl
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_assist import SpeedLimitAssist
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.common import MIN_LIMIT
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.controller import SpeedLimitController
 from openpilot.sunnypilot.selfdrive.selfdrived.events import EventsSP
 from openpilot.sunnypilot.models.helpers import get_active_bundle
 
@@ -28,6 +30,7 @@ class LongitudinalPlannerSP:
     self.scc = SmartCruiseControl()
     self.resolver = SpeedLimitResolver()
     self.sla = SpeedLimitAssist(CP, CP_SP)
+    self.slc = SpeedLimitController()
     self.generation = int(model_bundle.generation) if (model_bundle := get_active_bundle()) else None
     self.source = LongitudinalPlanSource.cruise
     self.e2e_alerts_helper = E2EAlertsHelper()
@@ -51,6 +54,9 @@ class LongitudinalPlannerSP:
     # Speed Limit Resolver
     self.resolver.update(v_ego, sm)
 
+    # FrogPilot speed limit controller: its own sources, per-band offsets and confirm logic
+    self.slc.update(sm, v_ego, long_enabled)
+
     # Speed Limit Assist
     has_speed_limit = self.resolver.speed_limit_valid or self.resolver.speed_limit_last_valid
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
@@ -62,6 +68,13 @@ class LongitudinalPlannerSP:
       LongitudinalPlanSource.sccMap: (self.scc.map.output_v_target, self.scc.map.output_a_target),
       LongitudinalPlanSource.speedLimitAssist: (self.sla.output_v_target, self.sla.output_a_target),
     }
+
+    if self.slc.actuating:
+      # while the FrogPilot controller owns the set speed, Speed Limit Assist must not pull against it;
+      # it keeps running so its display and events stay intact
+      targets.pop(LongitudinalPlanSource.speedLimitAssist, None)
+      if self.slc.active and self.slc.applied_target >= MIN_LIMIT:
+        targets[LongitudinalPlanSource.speedLimitController] = (self.slc.applied_target, a_ego)
 
     self.source = min(targets, key=lambda k: targets[k][0])
     self.output_v_target, self.output_a_target = targets[self.source]
@@ -122,6 +135,21 @@ class LongitudinalPlannerSP:
     assist.active = self.sla.is_active
     assist.vTarget = float(self.sla.output_v_target)
     assist.aTarget = float(self.sla.output_a_target)
+
+    # FrogPilot speed limit controller
+    slc = longitudinalPlanSP.speedLimitController
+    slc.enabled = self.slc.enabled
+    slc.testInfo = self.slc.test_info
+    slc.active = self.slc.active
+    slc.pending = self.slc.pending
+    slc.limit = float(self.slc.limit)
+    slc.target = float(self.slc.applied_target)
+    slc.wouldTarget = float(self.slc.would_target)
+    slc.source = self.slc.source
+    slc_limits = slc.init("limits", len(self.slc.limits))
+    for index, (source, limit) in enumerate(self.slc.limits.items()):
+      slc_limits[index].source = source
+      slc_limits[index].limit = float(limit)
 
     # E2E Alerts
     e2eAlerts = longitudinalPlanSP.e2eAlerts

@@ -206,6 +206,7 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
   aTarget @5 :Float32;
   events @6 :List(OnroadEventSP.Event);
   e2eAlerts @7 :E2eAlerts;
+  speedLimitController @8 :SpeedLimitController;
 
   deprecated :group {
     dec @0 :DynamicExperimentalControlDEPRECATED;
@@ -289,6 +290,8 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       none @0;
       car @1;
       map @2;
+      camera @3;
+      navigation @4;
     }
 
     enum AssistState {
@@ -306,11 +309,30 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
     sccVision @1;
     sccMap @2;
     speedLimitAssist @3;
+    speedLimitController @4;
   }
 
   struct E2eAlerts {
     greenLightAlert @0 :Bool;
     leadDepartAlert @1 :Bool;
+  }
+
+  struct SpeedLimitController {
+    # FrogPilot speed limit controller, see openpilot/sunnypilot/selfdrive/controls/lib/speed_limit_controller
+    enabled @0 :Bool;
+    testInfo @1 :Bool;
+    active @2 :Bool;
+    pending @3 :Bool;
+    limit @4 :Float32;        # m/s, the limit the controller resolved, 0 when unknown
+    target @5 :Float32;       # m/s, limit plus offset, what it applies
+    wouldTarget @6 :Float32;  # m/s, what it would apply right now (Test Info shows this)
+    source @7 :SpeedLimit.Source;
+    limits @8 :List(Limit);   # every source that has a limit right now
+
+    struct Limit {
+      source @0 :SpeedLimit.Source;
+      limit @1 :Float32;
+    }
   }
 }
 
