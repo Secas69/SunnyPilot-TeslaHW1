@@ -378,12 +378,29 @@ def test_a_stale_answer_does_not_set_a_limit():
   client.configure(True, "token", None)
 
   prime(client)
-  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
-  client.configure(False, "token", None)  # switched off while the lookup runs
+  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)  # in flight, would answer 50 km/h
+  client.configure(True, "other-token", None)  # still enabled, but the answer is from the old key
   http.released.set()
   client._future.result()
 
   assert client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + 0.1) == 0.0
+  assert client.limit == 0.0
+  assert client._query_position is None
+
+
+def test_switching_off_retires_a_finished_lookup():
+  http = FakeClient()
+  client = make_client(http)
+  client.configure(True, "token", None)
+
+  prime(client)
+  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  client._future.result()  # done, but not collected yet
+  client.configure(False, "token", None)
+  client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + 0.1)
+
+  assert client._future is None
+  assert client.limit == 0.0
 
 
 def test_normalize_requests():

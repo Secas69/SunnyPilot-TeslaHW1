@@ -94,6 +94,11 @@ class MapboxSpeedLimit:
       self._generation += 1
       self.blocked = False
       self.exhausted_logged = False
+      # a cached answer and a pending retry belong to the old configuration as well
+      self.limit = 0.0
+      self._query_position = None
+      self._trace_start = None
+      self._retry_time = 0.0
 
     self.enabled = enabled
     self.token = token or ""
