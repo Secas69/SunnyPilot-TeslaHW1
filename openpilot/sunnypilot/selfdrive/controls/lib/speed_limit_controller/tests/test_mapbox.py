@@ -4,6 +4,7 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import threading
 import time
 
 import pytest
@@ -308,6 +309,81 @@ def test_trace_keeps_accumulating_at_planner_rate():
   client.update(position, 10.0, now=now)
 
   assert http.calls, "a lookup must happen once the car moved more than the minimum trace distance"
+
+
+class BlockingClient(FakeClient):
+  """Holds the worker until the test releases it."""
+
+  def __init__(self, payload=None, status=200):
+    super().__init__(payload, status)
+    self.released = threading.Event()
+
+  def __call__(self, url, params=None, timeout=None):
+    self.released.wait(5.0)
+    return super().__call__(url, params, timeout)
+
+
+def test_the_planner_loop_never_waits_for_the_lookup():
+  http = BlockingClient()
+  client = make_client(http)
+  client.configure(True, "token", None)
+
+  prime(client)
+  started = time.monotonic()
+  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  assert time.monotonic() - started < 1.0
+  assert client._future is not None and not client._future.done()
+
+  http.released.set()
+  client._future.result()
+  assert client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + 0.1) == pytest.approx(50 * KMH_TO_MS)
+
+
+def test_only_one_lookup_is_in_flight():
+  http = BlockingClient()
+  client = make_client(http)
+  client.configure(True, "token", None)
+
+  prime(client)
+  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  # a second cycle while the first lookup runs must neither block nor submit again
+  client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + REQUEST_INTERVAL)
+  assert not http.calls
+
+  http.released.set()
+  client._future.result()
+  assert len(http.calls) == 1
+
+
+def test_a_stale_answer_does_not_touch_a_new_token():
+  http = BlockingClient(status=401)
+  client = make_client(http)
+  client.configure(True, "token", None)
+
+  prime(client)
+  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  assert client._future is not None
+
+  client.configure(True, "other-token", None)
+  http.released.set()
+  client._future.result()
+  client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + 0.1)
+
+  assert not client.blocked, "the rejected old token must not disable the new one"
+
+
+def test_a_stale_answer_does_not_set_a_limit():
+  http = BlockingClient()
+  client = make_client(http)
+  client.configure(True, "token", None)
+
+  prime(client)
+  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  client.configure(False, "token", None)  # switched off while the lookup runs
+  http.released.set()
+  client._future.result()
+
+  assert client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + 0.1) == 0.0
 
 
 def test_normalize_requests():

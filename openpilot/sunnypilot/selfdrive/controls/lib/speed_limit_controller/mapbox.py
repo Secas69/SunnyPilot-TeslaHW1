@@ -71,6 +71,8 @@ class MapboxSpeedLimit:
     self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="slc-mapbox")
     self._future = None
     self._future_position = None
+    self._future_generation = -1
+    self._generation = 0
 
     self.enabled = False
     self.token = ""
@@ -86,7 +88,10 @@ class MapboxSpeedLimit:
     self._trace_start = None
 
   def configure(self, enabled: bool, token: str, requests_json) -> None:
-    if (token or "") != self.token:
+    if (token or "") != self.token or bool(enabled) != self.enabled:
+      # a lookup that is still in flight belongs to the old configuration: its answer (a rejected
+      # token, a failure, a limit) must not be applied to the new one
+      self._generation += 1
       self.blocked = False
       self.exhausted_logged = False
 
@@ -174,20 +179,26 @@ class MapboxSpeedLimit:
     self._last_query_time = now
     self._count_request()
     self._future_position = position
+    self._future_generation = self._generation
     self._future = self._executor.submit(self._request, trace, params)
 
   def _collect(self, now: float) -> None:
     if self._future is None or not self._future.done():
       return
 
-    future, position = self._future, self._future_position
+    future, position, generation = self._future, self._future_position, self._future_generation
     self._future = None
     self._future_position = None
+    self._future_generation = -1
 
     try:
       status, value = future.result()
     except Exception:  # the worker must not raise, but a lookup can never take the planner down
       status, value = "failed", "Exception"
+
+    if generation != self._generation:
+      # the token or the switch changed while this lookup was in flight
+      return
 
     if status == "rejected":
       # never log the exception text here: the URL contains the position and the user's token
@@ -210,11 +221,12 @@ class MapboxSpeedLimit:
     """Returns the fallback limit in m/s, or 0 when Mapbox cannot provide one (right now)."""
     now = time.monotonic() if now is None else now
 
+    # always collect, so a finished lookup is retired even when the feature was just switched off
+    self._collect(now)
+
     if not self.available:
       self.limit = 0.0
       return 0.0
-
-    self._collect(now)
 
     if self._in_hold_window(position, now):
       return self.limit
