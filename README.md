@@ -97,16 +97,40 @@ and the submodule pin in this repository bumped.
 
 ## Speed Limit Controller
 
-The speed limit controller logic (own sources, per-band offsets, confirm prompts, fallback speed and the
-"Test Info" preview sign) is ported from FrogPilot, MIT licensed. See the
+The speed limit controller is ported from [FrogPilot](https://github.com/FrogAi/FrogPilot) (MIT licensed),
+see the
 [FrogPilot Speed Limit Controller section](https://github.com/FrogAi/FrogPilot#-speed-limit-controller-slc)
-for the upstream description; the FrogPilot settings menu names differ slightly from ours.
+for the upstream description. Menu names differ slightly from theirs.
 
-It is off by default, lives behind **Settings -> Cruise -> Enable FrogPilot Speed Limit Controller Logic**
-and adds a **Speed Limit Control** panel next to Cruise while enabled. Its settings are persistent and
-survive switching the master switch off and on again.
+It is off by default and lives behind **Settings -> Cruise -> Enable FrogPilot Speed Limit Controller
+Logic**. While enabled it adds a **Speed Limit Control** panel next to Cruise; the switch is mirrored at
+the top of that panel. All of its settings are persistent parameters and survive switching the master
+switch off and on again.
 
-Note: the compact (mici) UI is not wired up yet.
+What it does, per cycle:
+
+- **Sources**: the car's own dashboard limit (brand dependent - Tesla reports none), the OpenStreetMap
+  data from mapd (including the upcoming limit for lookahead), the camera sign reader
+  (`speed_limit_reader`, own model, runs on one core with SCHED_STRIDE-like idle priority) and the
+  navigation route. Which one wins is configurable: a fixed priority order, always the highest or
+  always the lowest reported limit.
+- **Offsets** per speed band (km/h bands in metric, mph bands in imperial), a **fallback** when no
+  source knows a limit (keep the last limit, keep the set speed, or ask for experimental mode), an
+  optional **confirmation** for limit changes (always in the low speed band, otherwise per direction;
+  gas accepts, brake or 30 s denies), **match on engage** and an **override** that keeps the speed you
+  held after pressing the gas.
+- **Test Info**: a second cyan sign in the HUD shows the speed the controller would set right now. It
+  changes nothing - the only visible difference is the sign, and Speed Limit Assist keeps working
+  exactly as before. Without Test Info the controller owns the set speed and Speed Limit Assist is
+  blocked, so only one of them ever changes the speed.
+- **Mapbox fallback** (optional): with your own public Mapbox token, a limit is looked up online when
+  none of the sources knows one. Requests are rate limited, capped at the free monthly allowance and
+  send only the current position to Mapbox - see the toggle's description in the panel.
+
+The compact (mici) UI has the same panel, but no Test Info: there is no room for the second sign.
+
+Not implemented yet: FrogPilot's **Speed Limit Filler**, which learns limits from the camera per road.
+This fork's mapd does not publish way ids, so it needs a different key (position based) - open decision.
 
 ## Other Documentation
 - [commaai/openpilot wiki - Tesla](https://github.com/commaai/openpilot/wiki/Tesla) — Official commaai documentation on Tesla hardware compatibility, flashing, and general openpilot/Tesla usage. Useful reference for HW1/HW2 support setup and troubleshooting.
