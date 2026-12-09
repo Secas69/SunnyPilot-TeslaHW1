@@ -19,8 +19,10 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.models import ModelsLayo
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.network import NetworkUISP
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.osm import OSMLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.software import SoftwareLayoutSP
+from openpilot.selfdrive.ui.sunnypilot.layouts.settings.speed_limit_controller import SpeedLimitControllerLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering import SteeringLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.sunnylink import SunnylinkLayout
+from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.trips import TripsLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.vehicle import VehicleLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.visuals import VisualsLayout
@@ -50,6 +52,7 @@ OP.PanelType = IntEnum(  # type: ignore[assignment] # ty: ignore[invalid-assignm
     "NAVIGATION",
     "TRIPS",
     "VEHICLE",
+    "SPEED_LIMIT_CONTROLLER",
   ],
   start=0,
 )
@@ -100,6 +103,8 @@ class SettingsLayoutSP(OP.SettingsLayout):
   def __init__(self):
     OP.SettingsLayout.__init__(self)
     self._nav_items: list[Widget] = []
+    self._slc_enabled: bool | None = None
+    self._sidebar_dirty = False
 
     # Create sidebar scroller
     self._sidebar_scroller = Scroller([], spacing=0, line_separator=False, pad_end=False)
@@ -117,6 +122,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
       OP.PanelType.MODELS: PanelInfo(tr_noop("Models"), ModelsLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_models.png"),
       OP.PanelType.STEERING: PanelInfo(tr_noop("Steering"), SteeringLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_lateral.png"),
       OP.PanelType.CRUISE: PanelInfo(tr_noop("Cruise"), CruiseLayout(), icon="icons/speed_limit.png"),
+      OP.PanelType.SPEED_LIMIT_CONTROLLER: PanelInfo(tr_noop("Speed Limit Control"), SpeedLimitControllerLayout(), icon="icons/speed_limit.png"),
       OP.PanelType.VISUALS: PanelInfo(tr_noop("Visuals"), VisualsLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_visuals.png"),
       OP.PanelType.DISPLAY: PanelInfo(tr_noop("Display"), DisplayLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_display.png"),
       OP.PanelType.OSM: PanelInfo(tr_noop("OSM"), OSMLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_map.png"),
@@ -160,13 +166,11 @@ class SettingsLayoutSP(OP.SettingsLayout):
     self._close_btn_rect = close_btn_rect
 
     # Navigation buttons with scroller
-    if not self._nav_items:
-      for panel_type, panel_info in self._panels.items():
-        nav_button = NavButton(self, panel_type, panel_info)
-        nav_button.rect.width = rect.width - 100  # Full width minus padding
-        nav_button.rect.height = OP.NAV_BTN_HEIGHT
-        self._nav_items.append(nav_button)
-        self._sidebar_scroller.add_widget(nav_button)
+    if self._sidebar_dirty:
+      self._rebuild_sidebar(rect)
+      self._sidebar_dirty = False
+    elif not self._nav_items:
+      self._rebuild_sidebar(rect)
 
     # Draw navigation section with scroller
     nav_rect = rl.Rectangle(
@@ -180,6 +184,36 @@ class SettingsLayoutSP(OP.SettingsLayout):
       self._sidebar_scroller.render(nav_rect)
       return
 
+  def _panel_visible(self, panel_type) -> bool:
+    # the FrogPilot speed limit controller panel only exists while its master switch is on
+    if panel_type == OP.PanelType.SPEED_LIMIT_CONTROLLER:
+      return ui_state.params.get_bool("SLCEnabled")
+    return True
+
+  def _rebuild_sidebar(self, rect: rl.Rectangle) -> None:
+    self._nav_items = []
+    self._sidebar_scroller = Scroller([], spacing=0, line_separator=False, pad_end=False)
+    for panel_type, panel_info in self._panels.items():
+      if not self._panel_visible(panel_type):
+        panel_info.button_rect = rl.Rectangle(0, 0, 0, 0)
+        continue
+      nav_button = NavButton(self, panel_type, panel_info)
+      nav_button.rect.width = rect.width - 100  # Full width minus padding
+      nav_button.rect.height = OP.NAV_BTN_HEIGHT
+      self._nav_items.append(nav_button)
+      self._sidebar_scroller.add_widget(nav_button)
+    self._sidebar_scroller.show_event()
+
+  def _update_state(self):
+    super()._update_state()
+
+    slc_enabled = ui_state.params.get_bool("SLCEnabled")
+    if slc_enabled != self._slc_enabled:
+      self._slc_enabled = slc_enabled
+      self._sidebar_dirty = True
+      if not slc_enabled and self._current_panel == OP.PanelType.SPEED_LIMIT_CONTROLLER:
+        self.set_current_panel(OP.PanelType.CRUISE)
+
   def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     # Check close button
     if rl.check_collision_point_rec(mouse_pos, self._close_btn_rect):
@@ -189,6 +223,8 @@ class SettingsLayoutSP(OP.SettingsLayout):
 
     # Check navigation buttons
     for panel_type, panel_info in self._panels.items():
+      if not self._panel_visible(panel_type):
+        continue
       if rl.check_collision_point_rec(mouse_pos, panel_info.button_rect) and self._sidebar_scroller.scroll_panel.is_touch_valid():
         self.set_current_panel(panel_type)
         return

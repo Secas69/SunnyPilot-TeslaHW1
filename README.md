@@ -95,6 +95,19 @@ and the submodule pin in this repository bumped.
 
 <h3>GitHub Sponsor</h3>
 
+## Speed Limit Controller
+
+The speed limit controller logic (own sources, per-band offsets, confirm prompts, fallback speed and the
+"Test Info" preview sign) is ported from FrogPilot, MIT licensed. See the
+[FrogPilot Speed Limit Controller section](https://github.com/FrogAi/FrogPilot#-speed-limit-controller-slc)
+for the upstream description; the FrogPilot settings menu names differ slightly from ours.
+
+It is off by default, lives behind **Settings -> Cruise -> Enable FrogPilot Speed Limit Controller Logic**
+and adds a **Speed Limit Control** panel next to Cruise while enabled. Its settings are persistent and
+survive switching the master switch off and on again.
+
+Note: the compact (mici) UI is not wired up yet.
+
 ## Other Documentation
 - [commaai/openpilot wiki - Tesla](https://github.com/commaai/openpilot/wiki/Tesla) — Official commaai documentation on Tesla hardware compatibility, flashing, and general openpilot/Tesla usage. Useful reference for HW1/HW2 support setup and troubleshooting.
 - [CARS.md](https://github.com/commaai/openpilot/blob/master/docs/CARS.md) — Official list of supported vehicles and their feature coverage in openpilot.

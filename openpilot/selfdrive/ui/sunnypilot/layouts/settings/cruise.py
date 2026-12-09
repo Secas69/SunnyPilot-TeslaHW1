@@ -88,6 +88,13 @@ class CruiseLayout(Widget):
       callback=lambda: self._set_current_panel(PanelType.SLA)
     )
 
+    self.slc_toggle = toggle_item_sp(
+      title=lambda: tr("Enable FrogPilot Speed Limit Controller Logic"),
+      description=lambda: tr("Separate speed limit controller with its own sources, offsets and confirm logic. " +
+                             "Off means none of it runs; its settings live in the Speed Limit Control panel."),
+      param="SLCEnabled",
+    )
+
     items = [
       self.icbm_toggle,
       self.scc_v_toggle,
@@ -97,6 +104,7 @@ class CruiseLayout(Widget):
       self.custom_acc_short_increment,
       self.custom_acc_long_increment,
       self.sla_settings_button,
+      self.slc_toggle,
     ]
     return items
 
@@ -111,6 +119,9 @@ class CruiseLayout(Widget):
     self._scroller.show_event()
     self.icbm_toggle.show_description(True)
     self.custom_acc_toggle.show_description(True)
+    self.slc_toggle.show_description(True)
+    # the same switch also lives in the Speed Limit Control panel, so re-read it when this page opens
+    self.slc_toggle.action_item.set_state(ui_state.params.get_bool("SLCEnabled"))
 
   def _set_current_panel(self, panel: PanelType):
     self._current_panel = panel
