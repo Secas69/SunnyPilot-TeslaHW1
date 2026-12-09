@@ -46,8 +46,15 @@ function run_tests() {
   run "check_shell" python3 "$DIR/check_shell.py" "${SHELL_FILES[@]}"
   run "check_dependencies" python3 "$DIR/check_dependencies.py"
   run "check_indentation" "$DIR/check_indentation.py" "${PYTHON_FILES[@]}"
-  # pitstop's web UI ships as one vendored app.js (146 KB); it is source, not a binary blob
-  run "check_added_large_files" "$DIR/check_added_large_files.py" --maxkb=120 --exclude-prefix openpilot/pitstop/static "${ALL_FILES[@]}"
+  # pitstop's web UI ships as one vendored app.js (146 KB); it is source, not a binary blob.
+  # The speed limit sign reader model and the driver monitoring model are vendored on purpose:
+  # they must not depend on an LFS endpoint or a HuggingFace download at update time.
+  large_file_excludes=(
+    --exclude-prefix openpilot/pitstop/static
+    --exclude-prefix openpilot/selfdrive/modeld/models
+    --exclude-prefix openpilot/sunnypilot/speed_limit_reader/assets
+  )
+  run "check_added_large_files" "$DIR/check_added_large_files.py" --maxkb=120 "${large_file_excludes[@]}" "${ALL_FILES[@]}"
   run "check_shebang_scripts_are_executable" "$DIR/check_shebang_scripts_are_executable.py" "${ALL_FILES[@]}"
   run "check_shebang_format" "$DIR/check_shebang_format.sh" "${ALL_FILES[@]}"
   run "check_nomerge_comments" "$DIR/check_nomerge_comments.sh" "${ALL_FILES[@]}"

@@ -53,6 +53,7 @@ dependencies = [
 
   # ui
   "comma-deps-raylib",
+  "mnn==3.6.2",     # camera speed limit sign reader
 ]
 
 [project.optional-dependencies]
