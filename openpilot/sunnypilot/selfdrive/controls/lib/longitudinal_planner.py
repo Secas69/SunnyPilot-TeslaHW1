@@ -62,11 +62,11 @@ class LongitudinalPlannerSP:
     self.sla.update(long_enabled, long_override, v_ego, a_ego, v_cruise_cluster, self.resolver.speed_limit,
                     self.resolver.speed_limit_final_last, has_speed_limit, self.resolver.distance, self.events_sp)
 
-    targets = {
+    targets: dict[int, tuple[float, float]] = {
       LongitudinalPlanSource.cruise: (v_cruise, a_ego),
-      LongitudinalPlanSource.sccVision: (self.scc.vision.output_v_target, self.scc.vision.output_a_target),
-      LongitudinalPlanSource.sccMap: (self.scc.map.output_v_target, self.scc.map.output_a_target),
-      LongitudinalPlanSource.speedLimitAssist: (self.sla.output_v_target, self.sla.output_a_target),
+      LongitudinalPlanSource.sccVision: (float(self.scc.vision.output_v_target), float(self.scc.vision.output_a_target)),
+      LongitudinalPlanSource.sccMap: (float(self.scc.map.output_v_target), float(self.scc.map.output_a_target)),
+      LongitudinalPlanSource.speedLimitAssist: (float(self.sla.output_v_target), float(self.sla.output_a_target)),
     }
 
     if self.slc.actuating:

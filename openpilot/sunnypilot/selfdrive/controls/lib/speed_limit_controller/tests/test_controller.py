@@ -4,9 +4,9 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
+import unittest
+import unittest.mock
 from types import SimpleNamespace
-
-import pytest
 
 import openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.controller as controller_module
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.common import SpeedLimitSource
@@ -55,13 +55,6 @@ class Clock:
 
   def advance(self, seconds):
     self.now += seconds
-
-
-@pytest.fixture
-def clock(monkeypatch):
-  fake = Clock()
-  monkeypatch.setattr(controller_module.time, "monotonic", fake)
-  return fake
 
 
 def make_params(**overrides):
@@ -121,254 +114,6 @@ def step(controller, sm, v_ego=0.0, long_enabled=True):
   controller.update(sm, v_ego, long_enabled)
 
 
-def test_disabled_by_default(clock):
-  controller = SpeedLimitController(make_params(SLCEnabled=False))
-  sm = make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True)
-
-  step(controller, sm)
-
-  assert not controller.enabled
-  assert not controller.actuating
-  assert controller.target == 0.0
-  assert controller.would_target == 0.0
-  assert not controller.active
-
-
-def test_priority_order_uses_first_source_with_a_limit(clock):
-  controller = SpeedLimitController(make_params())
-  sm = make_sm(clock, car=50 * KMH_TO_MS, map_limit=60 * KMH_TO_MS, map_valid=True)
-
-  step(controller, sm)
-
-  # camera has no reading, map is second in the default order, car third
-  assert controller.source == SpeedLimitSource.map
-  assert controller.limit == pytest.approx(60 * KMH_TO_MS)
-  assert controller.target == pytest.approx(65 * KMH_TO_MS)
-
-  sm["speedLimitReading"] = SimpleNamespace(speedLimit=40 * KMH_TO_MS)
-  sm.alive["speedLimitReading"] = True
-  sm.recv_time["speedLimitReading"] = clock.now
-  step(controller, sm)
-
-  # a lower limit in the low speed range asks first, the gas pedal accepts
-  assert controller.pending
-  assert controller.source == SpeedLimitSource.map
-
-  sm["carState"].gasPressed = True
-  step(controller, sm)
-
-  assert controller.source == SpeedLimitSource.camera
-  assert controller.target == pytest.approx(45 * KMH_TO_MS)
-
-
-def test_highest_and_lowest_modes(clock):
-  sm = make_sm(clock, car=50 * KMH_TO_MS, map_limit=60 * KMH_TO_MS, map_valid=True)
-
-  controller = SpeedLimitController(make_params(SLCPriorityMode=1))
-  step(controller, sm)
-  assert controller.limit == pytest.approx(60 * KMH_TO_MS)
-
-  sm["carState"].gasPressed = False
-  controller = SpeedLimitController(make_params(SLCPriorityMode=2))
-  step(controller, sm)
-  assert controller.limit == pytest.approx(50 * KMH_TO_MS)
-
-
-def test_offset_bands_metric(clock):
-  controller = SpeedLimitController(make_params())
-  step(controller, make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True))
-  assert controller.target == pytest.approx(55 * KMH_TO_MS)
-
-  controller = SpeedLimitController(make_params())
-  step(controller, make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True))
-  assert controller.target == pytest.approx(110 * KMH_TO_MS)
-
-
-def test_offset_bands_imperial(clock):
-  controller = SpeedLimitController(make_params(IsMetric=False))
-  sm = make_sm(clock, map_limit=55 / 2.23694, map_valid=True)  # 55 mph
-  step(controller, sm)
-  assert controller.target == pytest.approx(60 / 2.23694, rel=1e-4)
-
-
-def test_map_lookahead_adopts_the_upcoming_limit(clock):
-  controller = SpeedLimitController(make_params())
-  sm = make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True,
-               ahead=50 * KMH_TO_MS, ahead_valid=True, ahead_distance=20.0)
-
-  step(controller, sm, v_ego=100 * KMH_TO_MS)
-
-  assert controller.limit == pytest.approx(50 * KMH_TO_MS)
-  assert controller.target == pytest.approx(55 * KMH_TO_MS)
-
-
-def test_stale_map_data_is_ignored(clock):
-  controller = SpeedLimitController(make_params())
-  sm = make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True)
-  sm.recv_time["liveMapDataSP"] = clock.now - 30.0
-
-  step(controller, sm)
-
-  assert controller.limit == 0.0
-  assert not controller.active
-
-
-def test_pending_keeps_the_accepted_target_in_the_plan(clock):
-  controller = SpeedLimitController(make_params(SLCConfirmLower=True))
-  sm = make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-  assert controller.active
-
-  sm = make_sm(clock, map_limit=60 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-
-  assert controller.pending
-  assert controller.active          # the accepted target keeps applying while the driver decides
-  assert controller.applied_target == pytest.approx(110 * KMH_TO_MS)
-
-
-def test_no_limit_drops_the_target(clock):
-  controller = SpeedLimitController(make_params(SLCFallback=1))
-  step(controller, make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True))
-  assert controller.active
-
-  step(controller, make_sm(clock))
-
-  assert controller.target == 0.0
-  assert controller.applied_target == 0.0
-  assert not controller.active
-
-
-def test_test_info_is_read_only(clock):
-  params = make_params(SLCTestInfo=True, SLCPreviousLimit=0.0)
-  controller = SpeedLimitController(params)
-
-  step(controller, make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True))
-
-  assert controller.would_target == pytest.approx(55 * KMH_TO_MS)
-  assert controller.target == 0.0
-  assert controller.applied_target == 0.0
-  assert not controller.active
-  assert not controller.pending
-  assert params.values["SLCPreviousLimit"] == 0.0  # nothing is persisted in test mode
-
-
-def test_test_info_does_not_request_experimental_mode(clock):
-  params = make_params(SLCTestInfo=True, SLCFallback=2)
-  controller = SpeedLimitController(params)
-
-  step(controller, make_sm(clock))
-
-  assert not params.get_bool("ExperimentalMode")
-
-
-def test_experimental_fallback_requests_experimental_mode_when_actuating(clock):
-  params = make_params(SLCFallback=2)
-  controller = SpeedLimitController(params)
-
-  step(controller, make_sm(clock), long_enabled=True)
-
-  assert params.get_bool("ExperimentalMode")
-
-
-def test_missing_messages_do_not_crash(clock):
-  """The longitudinal maneuver harness passes a plain dict without the newer services."""
-  controller = SpeedLimitController(make_params())
-  sm = {"carState": SimpleNamespace(gasPressed=False, brakePressed=False)}
-
-  step(controller, sm)
-
-  assert controller.limit == 0.0
-  assert not controller.active
-
-
-def test_stale_camera_reading_is_ignored(clock):
-  controller = SpeedLimitController(make_params())
-  sm = make_sm(clock, camera=30 * KMH_TO_MS, camera_age=20.0)
-
-  step(controller, sm)
-
-  assert controller.limit == 0.0
-  assert not controller.active
-
-
-def test_confirmation_accepts_with_gas(clock):
-  controller = SpeedLimitController(make_params(SLCConfirmLower=True))
-  sm = make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-  assert controller.target == pytest.approx(110 * KMH_TO_MS)
-
-  sm = make_sm(clock, map_limit=80 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-  assert controller.pending
-  assert controller.target == pytest.approx(110 * KMH_TO_MS)  # still on the old target
-  assert controller.would_target == pytest.approx(85 * KMH_TO_MS)
-
-  sm["carState"].gasPressed = True
-  step(controller, sm)
-  assert not controller.pending
-  assert controller.target == pytest.approx(85 * KMH_TO_MS)
-
-
-def test_confirmation_denied_with_brake_keeps_the_old_target(clock):
-  controller = SpeedLimitController(make_params(SLCConfirmLower=True))
-  sm = make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-
-  sm = make_sm(clock, map_limit=80 * KMH_TO_MS, map_valid=True, brake=True)
-  step(controller, sm)
-  step(controller, sm)
-
-  assert not controller.pending
-  assert controller.target == pytest.approx(110 * KMH_TO_MS)
-
-  # the same limit is not asked for again
-  sm = make_sm(clock, map_limit=80 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-  assert not controller.pending
-  assert controller.target == pytest.approx(110 * KMH_TO_MS)
-
-
-def test_confirmation_times_out(clock):
-  controller = SpeedLimitController(make_params(SLCConfirmLower=True))
-  sm = make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-
-  sm = make_sm(clock, map_limit=80 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-  assert controller.pending
-
-  clock.advance(31.0)
-  # keep the map data fresh while the confirmation runs out; otherwise the source would simply go stale
-  step(controller, make_sm(clock, map_limit=80 * KMH_TO_MS, map_valid=True))
-  assert not controller.pending
-  assert controller.target == pytest.approx(110 * KMH_TO_MS)
-
-
-def test_low_speed_changes_always_ask(clock):
-  controller = SpeedLimitController(make_params())
-  sm = make_sm(clock, map_limit=40 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-
-  sm = make_sm(clock, map_limit=45 * KMH_TO_MS, map_valid=True)
-  step(controller, sm)
-  # 40 km/h is below the confirm threshold, so a higher limit still asks
-  assert controller.pending
-
-
-def test_test_info_computes_without_actuating(clock):
-  controller = SpeedLimitController(make_params(SLCTestInfo=True))
-  sm = make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True)
-
-  step(controller, sm)
-
-  assert controller.enabled
-  assert controller.test_info
-  assert not controller.actuating
-  assert not controller.active
-  assert controller.would_target == pytest.approx(55 * KMH_TO_MS)
-
-
 class FakeMapboxResponse:
   status_code = 200
 
@@ -379,113 +124,346 @@ class FakeMapboxResponse:
     return {"matchings": [{"legs": [{"annotation": {"maxspeed": [{"speed": 70, "unit": "km/h"}]}}]}]}
 
 
-def test_mapbox_fills_the_gap_before_the_fallback(clock):
-  calls = []
+class TestSpeedLimitController(unittest.TestCase):
+  def setUp(self):
+    self.clock = Clock()
+    self._monotonic_patcher = unittest.mock.patch.object(controller_module.time, "monotonic", self.clock)
+    self._monotonic_patcher.start()
 
-  def http_get(url, params=None, timeout=None):
-    calls.append(url)
-    return FakeMapboxResponse()
+  def tearDown(self):
+    self._monotonic_patcher.stop()
 
-  controller = SpeedLimitController(make_params(SLCUseMapbox=True, MapboxPublicKey="token",
-                                                SLCFallback=0, SLCPreviousLimit=30 * KMH_TO_MS))
-  controller.mapbox._http_get = http_get
+  def test_disabled_by_default(self):
+    controller = SpeedLimitController(make_params(SLCEnabled=False))
+    sm = make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True)
 
-  sm = make_sm(clock)
-  step(controller, sm, v_ego=20.0)  # primes the two point trace
-  sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
-  clock.advance(10.0)
-  step(controller, sm, v_ego=20.0)  # submits the lookup
-  if controller.mapbox._future is not None:
-    controller.mapbox._future.result()  # the planner never waits, the test does
-  clock.advance(0.1)
-  step(controller, sm, v_ego=20.0)  # collects the answer
+    step(controller, sm)
 
-  assert calls
-  assert controller.limit == pytest.approx(70 * KMH_TO_MS)
-  # the new target sits in the low speed band, so it asks first and the gas pedal accepts
-  assert controller.pending
-  sm["carState"].gasPressed = True
-  step(controller, sm, v_ego=20.0)
-  assert controller.source == SpeedLimitSource.mapbox
-  assert controller.target == pytest.approx(75 * KMH_TO_MS)
+    self.assertFalse(controller.enabled)
+    self.assertFalse(controller.actuating)
+    self.assertEqual(controller.target, 0.0)
+    self.assertEqual(controller.would_target, 0.0)
+    self.assertFalse(controller.active)
 
+  def test_priority_order_uses_first_source_with_a_limit(self):
+    controller = SpeedLimitController(make_params())
+    sm = make_sm(self.clock, car=50 * KMH_TO_MS, map_limit=60 * KMH_TO_MS, map_valid=True)
 
-def test_test_info_does_not_query_mapbox(clock):
-  calls = []
+    step(controller, sm)
 
-  def http_get(url, params=None, timeout=None):
-    calls.append(url)
-    return FakeMapboxResponse()
+    # camera has no reading, map is second in the default order, car third
+    self.assertEqual(controller.source, SpeedLimitSource.map)
+    self.assertAlmostEqual(controller.limit, 60 * KMH_TO_MS, delta=abs(60 * KMH_TO_MS) * 1e-6)
+    self.assertAlmostEqual(controller.target, 65 * KMH_TO_MS, delta=abs(65 * KMH_TO_MS) * 1e-6)
 
-  controller = SpeedLimitController(make_params(SLCTestInfo=True, SLCUseMapbox=True, MapboxPublicKey="token"))
-  controller.mapbox._http_get = http_get
+    sm["speedLimitReading"] = SimpleNamespace(speedLimit=40 * KMH_TO_MS)
+    sm.alive["speedLimitReading"] = True
+    sm.recv_time["speedLimitReading"] = self.clock.now
+    step(controller, sm)
 
-  sm = make_sm(clock)
-  step(controller, sm, v_ego=20.0)
-  sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
-  clock.advance(10.0)
-  step(controller, sm, v_ego=20.0)
-  clock.advance(0.1)
-  step(controller, sm, v_ego=20.0)
+    # a lower limit in the low speed range asks first, the gas pedal accepts
+    self.assertTrue(controller.pending)
+    self.assertEqual(controller.source, SpeedLimitSource.map)
 
-  assert not calls
-  assert controller.would_target == 0.0
+    sm["carState"].gasPressed = True
+    step(controller, sm)
 
+    self.assertEqual(controller.source, SpeedLimitSource.camera)
+    self.assertAlmostEqual(controller.target, 45 * KMH_TO_MS, delta=abs(45 * KMH_TO_MS) * 1e-6)
 
-def test_fallback_keeps_the_last_limit(clock):
-  controller = SpeedLimitController(make_params(SLCFallback=0, SLCPreviousLimit=30 * KMH_TO_MS))
-  sm = make_sm(clock)
+  def test_highest_and_lowest_modes(self):
+    sm = make_sm(self.clock, car=50 * KMH_TO_MS, map_limit=60 * KMH_TO_MS, map_valid=True)
 
-  step(controller, sm)
+    controller = SpeedLimitController(make_params(SLCPriorityMode=1))
+    step(controller, sm)
+    self.assertAlmostEqual(controller.limit, 60 * KMH_TO_MS, delta=abs(60 * KMH_TO_MS) * 1e-6)
 
-  assert controller.limit == pytest.approx(30 * KMH_TO_MS)
-  assert controller.target == pytest.approx(35 * KMH_TO_MS)
+    sm["carState"].gasPressed = False
+    controller = SpeedLimitController(make_params(SLCPriorityMode=2))
+    step(controller, sm)
+    self.assertAlmostEqual(controller.limit, 50 * KMH_TO_MS, delta=abs(50 * KMH_TO_MS) * 1e-6)
 
+  def test_offset_bands_metric(self):
+    controller = SpeedLimitController(make_params())
+    step(controller, make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True))
+    self.assertAlmostEqual(controller.target, 55 * KMH_TO_MS, delta=abs(55 * KMH_TO_MS) * 1e-6)
 
-def test_override_keeps_the_speed_the_driver_held(clock):
-  controller = SpeedLimitController(make_params(SLCOverride=0))
-  sm = make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True)
-  step(controller, sm, v_ego=55 * KMH_TO_MS)
-  assert controller.applied_target == pytest.approx(55 * KMH_TO_MS)
+    controller = SpeedLimitController(make_params())
+    step(controller, make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True))
+    self.assertAlmostEqual(controller.target, 110 * KMH_TO_MS, delta=abs(110 * KMH_TO_MS) * 1e-6)
 
-  sm["carState"].gasPressed = True
-  step(controller, sm, v_ego=70 * KMH_TO_MS)
-  assert controller.applied_target == pytest.approx(70 * KMH_TO_MS)
+  def test_offset_bands_imperial(self):
+    controller = SpeedLimitController(make_params(IsMetric=False))
+    sm = make_sm(self.clock, map_limit=55 / 2.23694, map_valid=True)  # 55 mph
+    step(controller, sm)
+    self.assertAlmostEqual(controller.target, 60 / 2.23694, delta=abs(60 / 2.23694) * 1e-4)
 
-  # letting go of the gas keeps the held speed until the limit rises to meet it
-  sm["carState"].gasPressed = False
-  step(controller, sm, v_ego=70 * KMH_TO_MS)
-  assert controller.applied_target == pytest.approx(70 * KMH_TO_MS)
+  def test_map_lookahead_adopts_the_upcoming_limit(self):
+    controller = SpeedLimitController(make_params())
+    sm = make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True,
+                 ahead=50 * KMH_TO_MS, ahead_valid=True, ahead_distance=20.0)
 
-  # a higher limit that the driver accepts ends the override
-  sm = make_sm(clock, map_limit=70 * KMH_TO_MS, map_valid=True)
-  step(controller, sm, v_ego=70 * KMH_TO_MS)
-  assert controller.pending  # 70 km/h is below the confirm threshold, so it asks first
+    step(controller, sm, v_ego=100 * KMH_TO_MS)
 
-  sm["carState"].gasPressed = True
-  step(controller, sm, v_ego=70 * KMH_TO_MS)
-  assert controller.target == pytest.approx(75 * KMH_TO_MS)
-  assert controller.applied_target == pytest.approx(controller.target)
+    self.assertAlmostEqual(controller.limit, 50 * KMH_TO_MS, delta=abs(50 * KMH_TO_MS) * 1e-6)
+    self.assertAlmostEqual(controller.target, 55 * KMH_TO_MS, delta=abs(55 * KMH_TO_MS) * 1e-6)
 
+  def test_stale_map_data_is_ignored(self):
+    controller = SpeedLimitController(make_params())
+    sm = make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True)
+    sm.recv_time["liveMapDataSP"] = self.clock.now - 30.0
 
-def test_reset_to_limit_override(clock):
-  controller = SpeedLimitController(make_params(SLCOverride=1))
-  sm = make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True)
-  step(controller, sm, v_ego=55 * KMH_TO_MS)
+    step(controller, sm)
 
-  sm = make_sm(clock, map_limit=50 * KMH_TO_MS, map_valid=True, gas=True)
-  step(controller, sm, v_ego=70 * KMH_TO_MS)
+    self.assertEqual(controller.limit, 0.0)
+    self.assertFalse(controller.active)
 
-  assert controller.applied_target == pytest.approx(55 * KMH_TO_MS)
+  def test_pending_keeps_the_accepted_target_in_the_plan(self):
+    controller = SpeedLimitController(make_params(SLCConfirmLower=True))
+    sm = make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+    self.assertTrue(controller.active)
 
+    sm = make_sm(self.clock, map_limit=60 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
 
-def test_match_on_engage_skips_confirmation(clock):
-  controller = SpeedLimitController(make_params(SLCConfirmLower=True, SLCMatchOnEngage=True))
-  sm = make_sm(clock, map_limit=100 * KMH_TO_MS, map_valid=True)
-  step(controller, sm, long_enabled=False)
+    self.assertTrue(controller.pending)
+    self.assertTrue(controller.active)          # the accepted target keeps applying while the driver decides
+    self.assertAlmostEqual(controller.applied_target, 110 * KMH_TO_MS, delta=abs(110 * KMH_TO_MS) * 1e-6)
 
-  sm = make_sm(clock, map_limit=80 * KMH_TO_MS, map_valid=True)
-  step(controller, sm, long_enabled=True)
+  def test_no_limit_drops_the_target(self):
+    controller = SpeedLimitController(make_params(SLCFallback=1))
+    step(controller, make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True))
+    self.assertTrue(controller.active)
 
-  assert not controller.pending
-  assert controller.target == pytest.approx(85 * KMH_TO_MS)
+    step(controller, make_sm(self.clock))
+
+    self.assertEqual(controller.target, 0.0)
+    self.assertEqual(controller.applied_target, 0.0)
+    self.assertFalse(controller.active)
+
+  def test_test_info_is_read_only(self):
+    params = make_params(SLCTestInfo=True, SLCPreviousLimit=0.0)
+    controller = SpeedLimitController(params)
+
+    step(controller, make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True))
+
+    self.assertAlmostEqual(controller.would_target, 55 * KMH_TO_MS, delta=abs(55 * KMH_TO_MS) * 1e-6)
+    self.assertEqual(controller.target, 0.0)
+    self.assertEqual(controller.applied_target, 0.0)
+    self.assertFalse(controller.active)
+    self.assertFalse(controller.pending)
+    self.assertEqual(params.values["SLCPreviousLimit"], 0.0)  # nothing is persisted in test mode
+
+  def test_test_info_does_not_request_experimental_mode(self):
+    params = make_params(SLCTestInfo=True, SLCFallback=2)
+    controller = SpeedLimitController(params)
+
+    step(controller, make_sm(self.clock))
+
+    self.assertFalse(params.get_bool("ExperimentalMode"))
+
+  def test_experimental_fallback_requests_experimental_mode_when_actuating(self):
+    params = make_params(SLCFallback=2)
+    controller = SpeedLimitController(params)
+
+    step(controller, make_sm(self.clock), long_enabled=True)
+
+    self.assertTrue(params.get_bool("ExperimentalMode"))
+
+  def test_missing_messages_do_not_crash(self):
+    """The longitudinal maneuver harness passes a plain dict without the newer services."""
+    controller = SpeedLimitController(make_params())
+    sm = {"carState": SimpleNamespace(gasPressed=False, brakePressed=False)}
+
+    step(controller, sm)
+
+    self.assertEqual(controller.limit, 0.0)
+    self.assertFalse(controller.active)
+
+  def test_stale_camera_reading_is_ignored(self):
+    controller = SpeedLimitController(make_params())
+    sm = make_sm(self.clock, camera=30 * KMH_TO_MS, camera_age=20.0)
+
+    step(controller, sm)
+
+    self.assertEqual(controller.limit, 0.0)
+    self.assertFalse(controller.active)
+
+  def test_confirmation_accepts_with_gas(self):
+    controller = SpeedLimitController(make_params(SLCConfirmLower=True))
+    sm = make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+    self.assertAlmostEqual(controller.target, 110 * KMH_TO_MS, delta=abs(110 * KMH_TO_MS) * 1e-6)
+
+    sm = make_sm(self.clock, map_limit=80 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+    self.assertTrue(controller.pending)
+    self.assertAlmostEqual(controller.target, 110 * KMH_TO_MS, delta=abs(110 * KMH_TO_MS) * 1e-6)  # still on the old target
+    self.assertAlmostEqual(controller.would_target, 85 * KMH_TO_MS, delta=abs(85 * KMH_TO_MS) * 1e-6)
+
+    sm["carState"].gasPressed = True
+    step(controller, sm)
+    self.assertFalse(controller.pending)
+    self.assertAlmostEqual(controller.target, 85 * KMH_TO_MS, delta=abs(85 * KMH_TO_MS) * 1e-6)
+
+  def test_confirmation_denied_with_brake_keeps_the_old_target(self):
+    controller = SpeedLimitController(make_params(SLCConfirmLower=True))
+    sm = make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+
+    sm = make_sm(self.clock, map_limit=80 * KMH_TO_MS, map_valid=True, brake=True)
+    step(controller, sm)
+    step(controller, sm)
+
+    self.assertFalse(controller.pending)
+    self.assertAlmostEqual(controller.target, 110 * KMH_TO_MS, delta=abs(110 * KMH_TO_MS) * 1e-6)
+
+    # the same limit is not asked for again
+    sm = make_sm(self.clock, map_limit=80 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+    self.assertFalse(controller.pending)
+    self.assertAlmostEqual(controller.target, 110 * KMH_TO_MS, delta=abs(110 * KMH_TO_MS) * 1e-6)
+
+  def test_confirmation_times_out(self):
+    controller = SpeedLimitController(make_params(SLCConfirmLower=True))
+    sm = make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+
+    sm = make_sm(self.clock, map_limit=80 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+    self.assertTrue(controller.pending)
+
+    self.clock.advance(31.0)
+    # keep the map data fresh while the confirmation runs out; otherwise the source would simply go stale
+    step(controller, make_sm(self.clock, map_limit=80 * KMH_TO_MS, map_valid=True))
+    self.assertFalse(controller.pending)
+    self.assertAlmostEqual(controller.target, 110 * KMH_TO_MS, delta=abs(110 * KMH_TO_MS) * 1e-6)
+
+  def test_low_speed_changes_always_ask(self):
+    controller = SpeedLimitController(make_params())
+    sm = make_sm(self.clock, map_limit=40 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+
+    sm = make_sm(self.clock, map_limit=45 * KMH_TO_MS, map_valid=True)
+    step(controller, sm)
+    # 40 km/h is below the confirm threshold, so a higher limit still asks
+    self.assertTrue(controller.pending)
+
+  def test_test_info_computes_without_actuating(self):
+    controller = SpeedLimitController(make_params(SLCTestInfo=True))
+    sm = make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True)
+
+    step(controller, sm)
+
+    self.assertTrue(controller.enabled)
+    self.assertTrue(controller.test_info)
+    self.assertFalse(controller.actuating)
+    self.assertFalse(controller.active)
+    self.assertAlmostEqual(controller.would_target, 55 * KMH_TO_MS, delta=abs(55 * KMH_TO_MS) * 1e-6)
+
+  def test_mapbox_fills_the_gap_before_the_fallback(self):
+    calls = []
+
+    def http_get(url, params=None, timeout=None):
+      calls.append(url)
+      return FakeMapboxResponse()
+
+    controller = SpeedLimitController(make_params(SLCUseMapbox=True, MapboxPublicKey="token",
+                                                  SLCFallback=0, SLCPreviousLimit=30 * KMH_TO_MS))
+    controller.mapbox._http_get = http_get
+
+    sm = make_sm(self.clock)
+    step(controller, sm, v_ego=20.0)  # primes the two point trace
+    sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
+    self.clock.advance(10.0)
+    step(controller, sm, v_ego=20.0)  # submits the lookup
+    if controller.mapbox._future is not None:
+      controller.mapbox._future.result()  # the planner never waits, the test does
+    self.clock.advance(0.1)
+    step(controller, sm, v_ego=20.0)  # collects the answer
+
+    self.assertTrue(calls)
+    self.assertAlmostEqual(controller.limit, 70 * KMH_TO_MS, delta=abs(70 * KMH_TO_MS) * 1e-6)
+    # the new target sits in the low speed band, so it asks first and the gas pedal accepts
+    self.assertTrue(controller.pending)
+    sm["carState"].gasPressed = True
+    step(controller, sm, v_ego=20.0)
+    self.assertEqual(controller.source, SpeedLimitSource.mapbox)
+    self.assertAlmostEqual(controller.target, 75 * KMH_TO_MS, delta=abs(75 * KMH_TO_MS) * 1e-6)
+
+  def test_test_info_does_not_query_mapbox(self):
+    calls = []
+
+    def http_get(url, params=None, timeout=None):
+      calls.append(url)
+      return FakeMapboxResponse()
+
+    controller = SpeedLimitController(make_params(SLCTestInfo=True, SLCUseMapbox=True, MapboxPublicKey="token"))
+    controller.mapbox._http_get = http_get
+
+    sm = make_sm(self.clock)
+    step(controller, sm, v_ego=20.0)
+    sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
+    self.clock.advance(10.0)
+    step(controller, sm, v_ego=20.0)
+    self.clock.advance(0.1)
+    step(controller, sm, v_ego=20.0)
+
+    self.assertFalse(calls)
+    self.assertEqual(controller.would_target, 0.0)
+
+  def test_fallback_keeps_the_last_limit(self):
+    controller = SpeedLimitController(make_params(SLCFallback=0, SLCPreviousLimit=30 * KMH_TO_MS))
+    sm = make_sm(self.clock)
+
+    step(controller, sm)
+
+    self.assertAlmostEqual(controller.limit, 30 * KMH_TO_MS, delta=abs(30 * KMH_TO_MS) * 1e-6)
+    self.assertAlmostEqual(controller.target, 35 * KMH_TO_MS, delta=abs(35 * KMH_TO_MS) * 1e-6)
+
+  def test_override_keeps_the_speed_the_driver_held(self):
+    controller = SpeedLimitController(make_params(SLCOverride=0))
+    sm = make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True)
+    step(controller, sm, v_ego=55 * KMH_TO_MS)
+    self.assertAlmostEqual(controller.applied_target, 55 * KMH_TO_MS, delta=abs(55 * KMH_TO_MS) * 1e-6)
+
+    sm["carState"].gasPressed = True
+    step(controller, sm, v_ego=70 * KMH_TO_MS)
+    self.assertAlmostEqual(controller.applied_target, 70 * KMH_TO_MS, delta=abs(70 * KMH_TO_MS) * 1e-6)
+
+    # letting go of the gas keeps the held speed until the limit rises to meet it
+    sm["carState"].gasPressed = False
+    step(controller, sm, v_ego=70 * KMH_TO_MS)
+    self.assertAlmostEqual(controller.applied_target, 70 * KMH_TO_MS, delta=abs(70 * KMH_TO_MS) * 1e-6)
+
+    # a higher limit that the driver accepts ends the override
+    sm = make_sm(self.clock, map_limit=70 * KMH_TO_MS, map_valid=True)
+    step(controller, sm, v_ego=70 * KMH_TO_MS)
+    self.assertTrue(controller.pending)  # 70 km/h is below the confirm threshold, so it asks first
+
+    sm["carState"].gasPressed = True
+    step(controller, sm, v_ego=70 * KMH_TO_MS)
+    self.assertAlmostEqual(controller.target, 75 * KMH_TO_MS, delta=abs(75 * KMH_TO_MS) * 1e-6)
+    self.assertAlmostEqual(controller.applied_target, controller.target, delta=abs(controller.target) * 1e-6)
+
+  def test_reset_to_limit_override(self):
+    controller = SpeedLimitController(make_params(SLCOverride=1))
+    sm = make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True)
+    step(controller, sm, v_ego=55 * KMH_TO_MS)
+
+    sm = make_sm(self.clock, map_limit=50 * KMH_TO_MS, map_valid=True, gas=True)
+    step(controller, sm, v_ego=70 * KMH_TO_MS)
+
+    self.assertAlmostEqual(controller.applied_target, 55 * KMH_TO_MS, delta=abs(55 * KMH_TO_MS) * 1e-6)
+
+  def test_match_on_engage_skips_confirmation(self):
+    controller = SpeedLimitController(make_params(SLCConfirmLower=True, SLCMatchOnEngage=True))
+    sm = make_sm(self.clock, map_limit=100 * KMH_TO_MS, map_valid=True)
+    step(controller, sm, long_enabled=False)
+
+    sm = make_sm(self.clock, map_limit=80 * KMH_TO_MS, map_valid=True)
+    step(controller, sm, long_enabled=True)
+
+    self.assertFalse(controller.pending)
+    self.assertAlmostEqual(controller.target, 85 * KMH_TO_MS, delta=abs(85 * KMH_TO_MS) * 1e-6)

@@ -247,9 +247,9 @@ class SpeedLimitController:
     if not limits:
       return SpeedLimitSource.none, 0.0
     if self.priority_mode == PriorityMode.highest:
-      source = max(limits, key=limits.get)
+      source = max(limits, key=lambda s: limits[s])
     elif self.priority_mode == PriorityMode.lowest:
-      source = min(limits, key=limits.get)
+      source = min(limits, key=lambda s: limits[s])
     else:
       source = next((source for source in self.priorities if source in limits), SpeedLimitSource.none)
       if source == SpeedLimitSource.none:
