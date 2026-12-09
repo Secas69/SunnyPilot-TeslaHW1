@@ -26,12 +26,16 @@ def main() -> int:
     direct dependency plus its 7 transitive ones and ~6 MiB of venv. The
     limits below are raised by exactly that amount and should not be raised
     further.
+
+    Fork exception 2: the FrogPilot speed limit sign reader needs mnn, which is
+    one direct dependency and no new transitive ones (numpy is already there).
+    Its two shared libraries unpack to ~56 MiB of venv. Raised by exactly that.
   """
   failed = False
   for name, value, limit in (
-    ("Direct dependencies (all extras)", direct, 40),
-    ("Total dependencies", len(packages), 92),
-    ("Venv size (MiB)", size / 1024**2, 580),
+    ("Direct dependencies (all extras)", direct, 41),
+    ("Total dependencies", len(packages), 93),
+    ("Venv size (MiB)", size / 1024**2, 640),
   ):
     print(f"{name}: {value:g} (limit: {limit})")
     failed |= value > limit

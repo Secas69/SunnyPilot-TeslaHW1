@@ -89,6 +89,11 @@ jobs:
   build_mac:
     name: build macOS
     runs-on: ${{ ((github.repository == 'commaai/openpilot') && ((github.event_name != 'pull_request') || (github.event.pull_request.head.repo.full_name == 'commaai/openpilot'))) && 'namespace-profile-macos-8x14' || 'macos-latest' }}
+    # Fork: the shared macOS pool regularly hands out no runner at all ("The job was not acquired by
+    # Runner of type hosted even after multiple attempts", after ~15 minutes of queueing). That limit
+    # is GitHub's scheduler, not a workflow setting - so keep a missing runner from turning the whole
+    # run red. macOS is nobody's dev platform in this fork; drop this line if that ever changes.
+    continue-on-error: true
     steps:
     - uses: actions/checkout@v7
     - name: Remove Homebrew from environment
