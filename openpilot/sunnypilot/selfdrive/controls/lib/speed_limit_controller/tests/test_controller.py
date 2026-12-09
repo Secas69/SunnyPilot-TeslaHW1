@@ -394,7 +394,11 @@ def test_mapbox_fills_the_gap_before_the_fallback(clock):
   step(controller, sm, v_ego=20.0)  # primes the two point trace
   sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
   clock.advance(10.0)
-  step(controller, sm, v_ego=20.0)
+  step(controller, sm, v_ego=20.0)  # submits the lookup
+  if controller.mapbox._future is not None:
+    controller.mapbox._future.result()  # the planner never waits, the test does
+  clock.advance(0.1)
+  step(controller, sm, v_ego=20.0)  # collects the answer
 
   assert calls
   assert controller.limit == pytest.approx(70 * KMH_TO_MS)
@@ -420,6 +424,8 @@ def test_test_info_does_not_query_mapbox(clock):
   step(controller, sm, v_ego=20.0)
   sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
   clock.advance(10.0)
+  step(controller, sm, v_ego=20.0)
+  clock.advance(0.1)
   step(controller, sm, v_ego=20.0)
 
   assert not calls

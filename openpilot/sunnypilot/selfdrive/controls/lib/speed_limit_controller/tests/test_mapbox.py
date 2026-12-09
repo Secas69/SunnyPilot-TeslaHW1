@@ -55,8 +55,17 @@ def make_client(http=None, budget=None):
 
 
 def prime(client, now=0.0):
-  """First position only starts the trace."""
+  """The first position only starts the trace, it never queries."""
   client.update(START, 20.0, now=now)
+
+
+def lookup(client, position, now, v_ego=20.0):
+  """Submits a lookup and collects the worker's answer on the following cycle."""
+  client.update(position, v_ego, now=now)
+  if client._future is not None:
+    # the planner never waits - the test does, so the assertion below is deterministic
+    client._future.result()
+  return client.update(position, v_ego, now=now + 0.1)
 
 
 def test_unavailable_without_a_token():
@@ -93,7 +102,7 @@ def test_parses_the_limit():
   client.configure(True, "token", None)
 
   prime(client)
-  limit = client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  limit = lookup(client, POSITION, now=REQUEST_INTERVAL)
 
   assert limit == pytest.approx(50 * KMH_TO_MS)
   assert len(http.calls) == 1
@@ -103,7 +112,6 @@ def test_parses_the_limit():
   assert params["access_token"] == "token"
   assert params["annotations"] == "maxspeed"
   assert params["overview"] == "full", "maxspeed is only annotated with a full overview"
-  assert params["radiuses"] == "25;25"
 
 
 def test_rate_limits_requests():
@@ -112,8 +120,8 @@ def test_rate_limits_requests():
   client.configure(True, "token", None)
 
   prime(client)
-  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
-  client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL * 1.2)
+  lookup(client, POSITION, now=REQUEST_INTERVAL)
+  lookup(client, POSITION_AHEAD, now=REQUEST_INTERVAL * 1.2)
 
   assert len(http.calls) == 1
 
@@ -124,8 +132,8 @@ def test_holds_the_result_near_the_position():
   client.configure(True, "token", None)
 
   prime(client)
-  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
-  limit = client.update(POSITION_AHEAD, 20.0, now=HOLD_TIME / 2)
+  lookup(client, POSITION, now=REQUEST_INTERVAL)
+  limit = lookup(client, POSITION_AHEAD, now=HOLD_TIME / 2)
 
   assert len(http.calls) == 1
   assert limit == pytest.approx(50 * KMH_TO_MS)
@@ -137,10 +145,10 @@ def test_requeries_after_moving_far():
   client.configure(True, "token", None)
 
   prime(client)
-  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  lookup(client, POSITION, now=REQUEST_INTERVAL)
   # moving far restarts the trace, the following position queries again
   client.update(FAR_AWAY, 20.0, now=REQUEST_INTERVAL * 2)
-  client.update(FAR_AWAY_AHEAD, 20.0, now=REQUEST_INTERVAL * 3)
+  lookup(client, FAR_AWAY_AHEAD, now=REQUEST_INTERVAL * 3)
 
   assert len(http.calls) == 2
 
@@ -151,8 +159,8 @@ def test_requeries_after_the_hold_time():
   client.configure(True, "token", None)
 
   prime(client)
-  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
-  client.update(POSITION_AHEAD, 20.0, now=HOLD_TIME * 2)
+  lookup(client, POSITION, now=REQUEST_INTERVAL)
+  lookup(client, POSITION_AHEAD, now=HOLD_TIME * 2)
 
   assert len(http.calls) == 2
 
@@ -162,7 +170,8 @@ def test_no_lookups_while_standing():
   client = make_client(http)
   client.configure(True, "token", None)
 
-  assert client.update(START, 0.0, now=0.0) == 0.0
+  prime(client)
+  assert client.update(POSITION, 0.0, now=REQUEST_INTERVAL) == 0.0
   assert not http.calls
 
 
@@ -172,9 +181,9 @@ def test_no_limit_answer_is_held_too():
   client.configure(True, "token", None)
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == 0.0
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == 0.0
   # the same stretch is not asked again within the hold window
-  assert client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL * 2) == 0.0
+  assert lookup(client, POSITION_AHEAD, now=REQUEST_INTERVAL * 2) == 0.0
   assert len(http.calls) == 1
 
 
@@ -185,7 +194,7 @@ def test_stops_at_the_monthly_budget():
   client.configure(True, "token", {"year": local.tm_year, "month": local.tm_mon, "total_requests": MONTHLY_REQUEST_LIMIT})
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == 0.0
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == 0.0
   assert not http.calls
 
 
@@ -195,7 +204,7 @@ def test_budget_resets_in_a_new_month():
   client.configure(True, "token", {"year": 1999, "month": 1, "total_requests": MONTHLY_REQUEST_LIMIT})
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == pytest.approx(50 * KMH_TO_MS)
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == pytest.approx(50 * KMH_TO_MS)
   assert len(http.calls) == 1
 
 
@@ -206,7 +215,7 @@ def test_counts_requests_for_the_budget():
   client.configure(True, "token", None)
 
   prime(client)
-  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  lookup(client, POSITION, now=REQUEST_INTERVAL)
 
   assert saved and saved[-1]["total_requests"] == 1
 
@@ -217,10 +226,12 @@ def test_error_response_retries_later():
   client.configure(True, "token", None)
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == 0.0
-  client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + RETRY_DELAY / 2)
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == 0.0
   assert len(http.calls) == 1
-  client.update(POSITION_AHEAD, 20.0, now=REQUEST_INTERVAL + RETRY_DELAY + 1.0)
+  # inside the retry delay nothing is submitted
+  lookup(client, POSITION_AHEAD, now=REQUEST_INTERVAL + RETRY_DELAY / 2)
+  assert len(http.calls) == 1
+  lookup(client, POSITION_AHEAD, now=REQUEST_INTERVAL + RETRY_DELAY + 1.0)
   assert len(http.calls) == 2
 
 
@@ -229,11 +240,11 @@ def test_failed_refresh_does_not_return_the_old_limit():
   client.configure(True, "token", None)
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == pytest.approx(50 * KMH_TO_MS)
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == pytest.approx(50 * KMH_TO_MS)
 
   client._http_get = FakeClient(status=500)
   assert client.update(FAR_AWAY, 20.0, now=HOLD_TIME * 2) == 0.0
-  assert client.update(FAR_AWAY_AHEAD, 20.0, now=HOLD_TIME * 2 + REQUEST_INTERVAL) == 0.0
+  assert lookup(client, FAR_AWAY_AHEAD, now=HOLD_TIME * 2 + REQUEST_INTERVAL) == 0.0
 
 
 def test_rejected_token_stops_lookups():
@@ -242,10 +253,10 @@ def test_rejected_token_stops_lookups():
   client.configure(True, "token", None)
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == 0.0
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == 0.0
   assert client.blocked
   client.update(FAR_AWAY, 20.0, now=HOLD_TIME * 2)
-  client.update(FAR_AWAY_AHEAD, 20.0, now=HOLD_TIME * 3)
+  lookup(client, FAR_AWAY_AHEAD, now=HOLD_TIME * 3)
   assert len(http.calls) == 1
 
 
@@ -254,7 +265,7 @@ def test_a_new_token_clears_the_block():
   client = make_client(http)
   client.configure(True, "token", None)
   prime(client)
-  client.update(POSITION, 20.0, now=REQUEST_INTERVAL)
+  lookup(client, POSITION, now=REQUEST_INTERVAL)
   assert client.blocked
 
   client.configure(True, "other-token", None)
@@ -267,7 +278,7 @@ def test_unknown_maxspeed_is_no_limit():
   client.configure(True, "token", None)
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == 0.0
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == 0.0
 
 
 def test_malformed_maxspeed_is_no_limit():
@@ -276,7 +287,27 @@ def test_malformed_maxspeed_is_no_limit():
   client.configure(True, "token", None)
 
   prime(client)
-  assert client.update(POSITION, 20.0, now=REQUEST_INTERVAL) == 0.0
+  assert lookup(client, POSITION, now=REQUEST_INTERVAL) == 0.0
+
+
+def test_trace_keeps_accumulating_at_planner_rate():
+  """The planner asks 20 times a second; the trace must still grow past the minimum distance."""
+  http = FakeClient()
+  client = make_client(http)
+  client.configure(True, "token", None)
+
+  # 10 m/s from a standstill, one planner cycle every 50 ms
+  position = START
+  now = 0.0
+  for _ in range(60):  # 3 s
+    position = (position[0] + (10.0 * 0.05) / 111_000.0, position[1])
+    client.update(position, 10.0, now=now)
+    now += 0.05
+    if client._future is not None:
+      client._future.result()
+  client.update(position, 10.0, now=now)
+
+  assert http.calls, "a lookup must happen once the car moved more than the minimum trace distance"
 
 
 def test_normalize_requests():

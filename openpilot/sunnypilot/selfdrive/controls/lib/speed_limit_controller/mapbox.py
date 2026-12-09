@@ -10,12 +10,17 @@ Ported from FrogPilot (MIT). When none of the configured sources knows a speed l
 Mapbox's map matching API for the limit of the current road. It uses the user's own public token,
 rate limits itself, keeps a monthly request budget (wall clock, so it survives reboots) and holds an
 answer while the car stays near the position it was queried for - including a "no limit here" answer,
-so derestricted roads do not burn the budget. This fork's mapd has no way ids, so the hold is
-distance based instead of way based.
+so derestricted roads do not burn the budget.
+
+The request runs on a worker thread: the planner's update loop must never block on the network, so a
+lookup is submitted and its result is collected on one of the following cycles.
+
+This fork's mapd has no way ids, so the hold is distance based instead of way based.
 """
 import json
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -63,6 +68,9 @@ class MapboxSpeedLimit:
   def __init__(self, http_get=None, save_budget=None):
     self._http_get = http_get or requests.get
     self._save_budget = save_budget or (lambda requests: None)
+    self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="slc-mapbox")
+    self._future = None
+    self._future_position = None
 
     self.enabled = False
     self.token = ""
@@ -121,18 +129,32 @@ class MapboxSpeedLimit:
     except (KeyError, TypeError, ValueError):
       return 0.0
 
-  def _query(self, position: tuple[float, float], now: float) -> None:
-    # a failed or skipped refresh must never resurrect an answer from the position we just left
-    self.limit = 0.0
-    self._query_position = None
+  def _request(self, trace: str, params: dict) -> tuple[str, float | str]:
+    """Runs on the worker thread; never raises, the planner loop collects the outcome."""
+    try:
+      response = self._http_get(f"{MATCH_URL}/{trace}.json", params=params, timeout=10)
+      if response.status_code in REJECTED_STATUS:
+        return "rejected", ""
+      response.raise_for_status()
+      payload = response.json()
+      # the last leg ends at the current point, which is the limit that matters here
+      maxspeed = payload["matchings"][0]["legs"][-1]["annotation"]["maxspeed"][-1]
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, requests.RequestException) as e:
+      return "failed", type(e).__name__
+    return "ok", MapboxSpeedLimit._parse_maxspeed(maxspeed)
 
-    # the map matching API rejects a single coordinate, so use a short trace: the point the last
-    # lookup started from and the current one. Without a usable start, remember this one and wait.
+  def _submit(self, position: tuple[float, float], now: float) -> None:
+    """Starts a lookup for a short trace, or primes the trace when it cannot be built yet."""
     start = self._trace_start
-    if start is None or distance_m(*start, *position) < MIN_TRACE_DISTANCE:
+    if start is None:
       self._trace_start = position
       return
-    if distance_m(*start, *position) > HOLD_DISTANCE:
+
+    distance = distance_m(*start, *position)
+    if distance < MIN_TRACE_DISTANCE:
+      # not moved far enough for a valid trace yet, keep the start
+      return
+    if distance > HOLD_DISTANCE:
       # too far apart to be one road: start a new trace here
       self._trace_start = position
       return
@@ -142,29 +164,43 @@ class MapboxSpeedLimit:
       "access_token": self.token,
       "annotations": "maxspeed",
       "overview": "full",  # Mapbox only returns the maxspeed annotation with a full overview
-      "radiuses": "25;25",
+      "radiuses": f"{int(min(distance, 25.0))};25",
     }
+
+    # a failed or superseded lookup must never resurrect an answer from the position we just left
+    self.limit = 0.0
+    self._query_position = None
 
     self._last_query_time = now
     self._count_request()
+    self._future_position = position
+    self._future = self._executor.submit(self._request, trace, params)
+
+  def _collect(self, now: float) -> None:
+    if self._future is None or not self._future.done():
+      return
+
+    future, position = self._future, self._future_position
+    self._future = None
+    self._future_position = None
 
     try:
-      response = self._http_get(f"{MATCH_URL}/{trace}.json", params=params, timeout=10)
-      if response.status_code in REJECTED_STATUS:
-        # never log the exception text here: the URL contains the position and the user's token
-        self.blocked = True
-        cloudlog.error("speed limit controller: mapbox rejected the public key, stopping lookups")
-        return
-      response.raise_for_status()
-      payload = response.json()
-      # the last leg ends at the current point, which is the limit that matters here
-      maxspeed = payload["matchings"][0]["legs"][-1]["annotation"]["maxspeed"][-1]
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError, requests.RequestException) as e:
-      cloudlog.warning(f"speed limit controller: mapbox lookup failed ({type(e).__name__})")
+      status, value = future.result()
+    except Exception:  # the worker must not raise, but a lookup can never take the planner down
+      status, value = "failed", "Exception"
+
+    if status == "rejected":
+      # never log the exception text here: the URL contains the position and the user's token
+      self.blocked = True
+      cloudlog.error("speed limit controller: mapbox rejected the public key, stopping lookups")
+      return
+
+    if status == "failed":
+      cloudlog.warning(f"speed limit controller: mapbox lookup failed ({value})")
       self._retry_time = now + RETRY_DELAY
       return
 
-    self.limit = self._parse_maxspeed(maxspeed)
+    self.limit = float(value)
     # cache even a "no limit" answer, so the same stretch is not asked again every few seconds
     self._query_position = position
     self._query_time = now
@@ -178,10 +214,16 @@ class MapboxSpeedLimit:
       self.limit = 0.0
       return 0.0
 
+    self._collect(now)
+
     if self._in_hold_window(position, now):
       return self.limit
 
     if position is None or v_ego < MIN_SPEED:
+      return 0.0
+
+    if self._future is not None:
+      # one lookup at a time, and the planner loop never waits for it
       return 0.0
 
     if now - self._last_query_time < REQUEST_INTERVAL or now < self._retry_time:
@@ -193,5 +235,5 @@ class MapboxSpeedLimit:
         cloudlog.warning("speed limit controller: mapbox monthly request budget is used up")
       return 0.0
 
-    self._query(position, now)
-    return self.limit
+    self._submit(position, now)
+    return 0.0

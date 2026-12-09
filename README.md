@@ -124,10 +124,13 @@ What it does, per cycle:
   exactly as before. Without Test Info the controller owns the set speed and Speed Limit Assist is
   blocked, so only one of them ever changes the speed.
 - **Mapbox fallback** (optional): with your own public Mapbox token, a limit is looked up online when
-  none of the sources knows one. Requests are rate limited, capped at the free monthly allowance and
-  send only the current position to Mapbox - see the toggle's description in the panel.
+  none of the sources knows one. Each lookup sends the last few hundred metres to Mapbox as a two point
+  trace (the previous and the current position), so only use it if that is fine for you. Lookups are
+  rate limited, share the free monthly allowance and a failed or rejected lookup never changes the
+  speed; the token is never written to the logs.
 
-The compact (mici) UI has the same panel, but no Test Info: there is no room for the second sign.
+The compact (mici) UI has the same panel, but no Mapbox settings and no Test Info: there is no room
+for the second sign.
 
 Not implemented yet: FrogPilot's **Speed Limit Filler**, which learns limits from the camera per road.
 This fork's mapd does not publish way ids, so it needs a different key (position based) - open decision.

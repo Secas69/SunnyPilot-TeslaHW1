@@ -188,7 +188,8 @@ class SpeedLimitControllerLayout(Widget):
 
     self._mapbox_toggle = toggle_item_sp(
       title=lambda: tr("Use Mapbox as Fallback"),
-      description=lambda: tr("Looks the limit up online when no source knows one, with your own Mapbox key."),
+      description=lambda: tr("Looks the limit up online when no source knows one, with your own Mapbox key. "
+                            + "Each lookup sends a short trace of your recent positions to Mapbox."),
       param="SLCUseMapbox",
     )
 
