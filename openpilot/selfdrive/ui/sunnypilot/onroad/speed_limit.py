@@ -118,7 +118,6 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
     self.slc_test_info = False
     self.slc_would_target = 0.0
     self.slc_limit = 0.0
-    self.slc_source = SpeedLimitSource.none
 
     self.is_cruise_set: bool = False
     self.is_cruise_available: bool = True
@@ -161,7 +160,6 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       self.slc_test_info = bool(slc.testInfo)
       self.slc_would_target = float(slc.wouldTarget) * self.speed_conv
       self.slc_limit = float(slc.limit) * self.speed_conv
-      self.slc_source = slc.source
 
     if sm.updated["liveMapDataSP"]:
       lmd = sm["liveMapDataSP"]
@@ -208,19 +206,19 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
     alpha = self._pre_active_fade.alpha
 
     speed_limit_active = ui_state.speed_limit_mode != SpeedLimitMode.off
-    pre_active = speed_limit_active and self.speed_limit_assist_state == AssistState.preActive
+    arrow_drawn = False
 
     if speed_limit_active:
       self._draw_sign_main(sign_rect, alpha)
-      if pre_active:
-        self._draw_pre_active_arrow(sign_rect)
+      if self.speed_limit_assist_state == AssistState.preActive:
+        arrow_drawn = self._draw_pre_active_arrow(sign_rect)
       else:
         self._draw_ahead_info(sign_rect)
 
     # the FrogPilot Test Info sign is independent of Speed Limit Assist: it is the whole point that
     # the controller can be tried while the assist itself is off
     if self.slc_enabled and self.slc_test_info:
-      self._draw_slc_sign(sign_rect, self.SLC_GAP_ARROW if pre_active else 0)
+      self._draw_slc_sign(sign_rect, self.SLC_GAP_ARROW if arrow_drawn else 0)
 
   def _draw_sign_main(self, rect, alpha=1.0):
     speed_limit_warning_enabled = ui_state.speed_limit_mode is not None and ui_state.speed_limit_mode >= SpeedLimitMode.warning
@@ -270,7 +268,7 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       caption = f"{limit}{'+' if offset >= 0 else '-'}{abs(offset)}" if offset else str(limit)
       self._draw_text_centered(self.font_demi, caption, 26, rl.Vector2(center.x, center.y + radius * 0.55), Colors.GREY)
 
-  def _draw_pre_active_arrow(self, sign_rect):
+  def _draw_pre_active_arrow(self, sign_rect) -> bool:
     _, txt_icon, icon_alpha, _, _ = SpeedLimitAlertRenderer.speed_limit_pre_active_icon_helper(self)
     if icon_alpha > 0 and txt_icon != self.arrow_blank:
       sign_margin = 12
@@ -279,6 +277,9 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       arrow_y = sign_rect.y + (sign_rect.height - txt_icon.height) / 2
       color = rl.Color(255, 255, 255, int(icon_alpha))
       rl.draw_texture_ex(txt_icon, rl.Vector2(arrow_x, arrow_y), 0.0, 1.0, color)
+      return True
+
+    return False
 
   def _render_vienna(self, rect, val, sub, color, has_limit, alpha=1.0):
     center = rl.Vector2(rect.x + rect.width / 2, rect.y + rect.height / 2)
