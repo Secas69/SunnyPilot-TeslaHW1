@@ -14,6 +14,7 @@ import time
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.mapbox import MapboxSpeedLimit
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.common import (
   CAMERA_MAX_AGE, CONFIRM_DELTA, CONFIRM_SPEED_THRESHOLD, CONFIRM_TIMEOUT, LOOKAHEAD_MIN_SPEED, MAP_MAX_AGE, MIN_LIMIT,
   NAV_MAX_AGE, OFFSET_BANDS, PRIORITY_SOURCES, Fallback, Override, PriorityMode, SpeedLimitSource,
@@ -108,6 +109,9 @@ class SpeedLimitController:
     self.overridden_speed = 0.0
     self.denied_target = 0.0
 
+    self.mapbox = MapboxSpeedLimit(save_budget=self._save_mapbox_budget)
+    self.mapbox_limit = 0.0
+
     self._pending_target = 0.0
     self._pending_source = SpeedLimitSource.none
     self._pending_since = 0.0
@@ -167,8 +171,22 @@ class SpeedLimitController:
     self.match_on_engage = self.params.get_bool("SLCMatchOnEngage")
     self.override = _enum(self.params.get("SLCOverride", return_default=True), Override, Override.keep_speed)
     self.previous_limit = _float_param(self.params, "SLCPreviousLimit", 0.0)
+    self.mapbox.configure(self.params.get_bool("SLCUseMapbox"), self.params.get("MapboxPublicKey"),
+                          self.params.get("MapboxRequests"))
 
   # ------------------------------------------------------------------ sources
+
+  def _save_mapbox_budget(self, requests: dict) -> None:
+    # a JSON parameter takes the dict directly; json.dumps() would fail the param type check
+    self.params.put("MapboxRequests", requests)
+
+  @staticmethod
+  def _gps_position(sm):
+    for service in ("gpsLocation", "gpsLocationExternal"):
+      gps = _message(sm, service)
+      if gps is not None and getattr(gps, "hasFix", False):
+        return float(gps.latitude), float(gps.longitude)
+    return None
 
   def offset(self, limit: float) -> float:
     """Offset for this limit's band, in m/s. The stored values are km/h or mph, matching the display."""
@@ -337,7 +355,15 @@ class SpeedLimitController:
     self.limits = limits
     source, limit = self._select(limits)
     if limit < MIN_LIMIT:
-      source, limit = self._fallback(long_enabled)
+      # Mapbox only fills the gap when no configured source knows a limit, and only while the
+      # controller is allowed to act: Test Info must not send positions or spend the budget
+      self.mapbox_limit = self.mapbox.update(self._gps_position(sm), v_ego) if self.actuating else 0.0
+      if self.mapbox_limit >= MIN_LIMIT:
+        source, limit = SpeedLimitSource.mapbox, self.mapbox_limit
+      else:
+        source, limit = self._fallback(long_enabled)
+    else:
+      self.mapbox_limit = 0.0
 
     if limit < MIN_LIMIT:
       # no source knows a limit and the fallback did not supply one: drop the target so it cannot linger

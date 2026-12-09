@@ -10,6 +10,7 @@ from enum import IntEnum
 import pyray as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.sunnypilot.widgets.input_dialog import InputDialogSP
 from openpilot.system.ui.sunnypilot.widgets.list_view import (LineSeparatorSP, multiple_button_item_sp, option_item_sp,
                                                               simple_button_item_sp, toggle_item_sp)
 from openpilot.system.ui.widgets import Widget
@@ -185,6 +186,19 @@ class SpeedLimitControllerLayout(Widget):
       callback=lambda: self._set_current_panel(PanelType.PRIORITY),
     )
 
+    self._mapbox_toggle = toggle_item_sp(
+      title=lambda: tr("Use Mapbox as Fallback"),
+      description=lambda: tr("Looks the limit up online when no source knows one, with your own Mapbox key."),
+      param="SLCUseMapbox",
+    )
+
+    self._mapbox_key_button = simple_button_item_sp(
+      button_text=lambda: tr("Mapbox Public Key"),
+      button_width=720,
+      callback=self._edit_mapbox_key,
+      enabled=lambda: ui_state.params.get_bool("SLCUseMapbox"),
+    )
+
     self._fallback = multiple_button_item_sp(
       title=lambda: tr("Fallback Speed"),
       description=self._get_fallback_description,
@@ -244,6 +258,9 @@ class SpeedLimitControllerLayout(Widget):
       self._offsets_button,
       self._priority_button,
       LineSeparatorSP(40),
+      self._mapbox_toggle,
+      self._mapbox_key_button,
+      LineSeparatorSP(40),
       self._fallback,
       self._confirm_lower,
       self._confirm_higher,
@@ -268,6 +285,12 @@ class SpeedLimitControllerLayout(Widget):
       return SLC_OVERRIDE_DESCRIPTIONS[override]
     return ""
 
+  @staticmethod
+  def _edit_mapbox_key():
+    current = ui_state.params.get("MapboxPublicKey") or ""
+    InputDialogSP(tr("Mapbox Public Key"), tr("Public token from account.mapbox.com"),
+                  current_text=current, param="MapboxPublicKey").show()
+
   def _set_current_panel(self, panel: PanelType):
     self._current_panel = panel
     if panel == PanelType.OFFSETS:
@@ -291,7 +314,7 @@ class SpeedLimitControllerLayout(Widget):
     # the master switch also lives on the cruise page, so re-read it whenever this panel opens
     self._master_toggle.action_item.set_state(ui_state.params.get_bool("SLCEnabled"))
     self._test_info_toggle.action_item.set_state(ui_state.params.get_bool("SLCTestInfo"))
-    for item in (self._master_toggle, self._test_info_toggle, self._fallback, self._override):
+    for item in (self._master_toggle, self._test_info_toggle, self._fallback, self._override, self._mapbox_toggle):
       item.show_description(True)
 
   def hide_event(self):

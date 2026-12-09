@@ -292,6 +292,7 @@ struct LongitudinalPlanSP @0xf35cc4560bbf6ec2 {
       map @2;
       camera @3;
       navigation @4;
+      mapbox @5;
     }
 
     enum AssistState {

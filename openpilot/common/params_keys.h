@@ -311,6 +311,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SLCMatchOnEngage", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"SLCOverride", {PERSISTENT | BACKUP, INT, "0"}},
     {"SLCPreviousLimit", {PERSISTENT, FLOAT, "0.0"}},
+    {"SLCUseMapbox", {PERSISTENT | BACKUP, BOOL, "0"}},
+    {"MapboxPublicKey", {PERSISTENT | DONT_LOG, STRING}},
+    {"MapboxRequests", {PERSISTENT, JSON}},
 
     // Speed Limit
     {"SpeedLimitMode", {PERSISTENT | BACKUP, INT, "1"}},

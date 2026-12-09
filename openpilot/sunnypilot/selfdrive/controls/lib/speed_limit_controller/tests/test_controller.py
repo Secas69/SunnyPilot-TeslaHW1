@@ -13,7 +13,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.common i
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.controller import SpeedLimitController
 
 KMH_TO_MS = 1 / 3.6
-SERVICES = ("carStateSP", "carState", "liveMapDataSP", "speedLimitReading", "navInstruction")
+SERVICES = ("carStateSP", "carState", "liveMapDataSP", "speedLimitReading", "navInstruction", "gpsLocation")
 
 
 class FakeParams:
@@ -104,6 +104,7 @@ def make_sm(clock, *, car=0.0, map_limit=0.0, map_valid=False, ahead=0.0, ahead_
                                         speedLimitAheadDistance=ahead_distance)
   sm["speedLimitReading"] = SimpleNamespace(speedLimit=camera)
   sm["navInstruction"] = SimpleNamespace(speedLimit=nav)
+  sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5, longitude=13.4)
   sm.alive["speedLimitReading"] = camera_alive
   sm.recv_time["speedLimitReading"] = clock.now - camera_age
   sm.alive["navInstruction"] = nav_alive
@@ -366,6 +367,63 @@ def test_test_info_computes_without_actuating(clock):
   assert not controller.actuating
   assert not controller.active
   assert controller.would_target == pytest.approx(55 * KMH_TO_MS)
+
+
+class FakeMapboxResponse:
+  status_code = 200
+
+  def raise_for_status(self):
+    pass
+
+  def json(self):
+    return {"matchings": [{"legs": [{"annotation": {"maxspeed": [{"speed": 70, "unit": "km/h"}]}}]}]}
+
+
+def test_mapbox_fills_the_gap_before_the_fallback(clock):
+  calls = []
+
+  def http_get(url, params=None, timeout=None):
+    calls.append(url)
+    return FakeMapboxResponse()
+
+  controller = SpeedLimitController(make_params(SLCUseMapbox=True, MapboxPublicKey="token",
+                                                SLCFallback=0, SLCPreviousLimit=30 * KMH_TO_MS))
+  controller.mapbox._http_get = http_get
+
+  sm = make_sm(clock)
+  step(controller, sm, v_ego=20.0)  # primes the two point trace
+  sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
+  clock.advance(10.0)
+  step(controller, sm, v_ego=20.0)
+
+  assert calls
+  assert controller.limit == pytest.approx(70 * KMH_TO_MS)
+  # the new target sits in the low speed band, so it asks first and the gas pedal accepts
+  assert controller.pending
+  sm["carState"].gasPressed = True
+  step(controller, sm, v_ego=20.0)
+  assert controller.source == SpeedLimitSource.mapbox
+  assert controller.target == pytest.approx(75 * KMH_TO_MS)
+
+
+def test_test_info_does_not_query_mapbox(clock):
+  calls = []
+
+  def http_get(url, params=None, timeout=None):
+    calls.append(url)
+    return FakeMapboxResponse()
+
+  controller = SpeedLimitController(make_params(SLCTestInfo=True, SLCUseMapbox=True, MapboxPublicKey="token"))
+  controller.mapbox._http_get = http_get
+
+  sm = make_sm(clock)
+  step(controller, sm, v_ego=20.0)
+  sm["gpsLocation"] = SimpleNamespace(hasFix=True, latitude=52.5 + 30.0 / 111_000.0, longitude=13.4)
+  clock.advance(10.0)
+  step(controller, sm, v_ego=20.0)
+
+  assert not calls
+  assert controller.would_target == 0.0
 
 
 def test_fallback_keeps_the_last_limit(clock):
