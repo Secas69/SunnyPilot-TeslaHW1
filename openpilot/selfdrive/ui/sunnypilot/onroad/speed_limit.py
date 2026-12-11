@@ -19,6 +19,8 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.sunnypilot.lib.utils import AlertFadeAnimator
+from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
+from openpilot.selfdrive.ui.sunnypilot.onroad.hud_layout import slc_sign_center
 from openpilot.system.ui.widgets import Widget
 
 METER_TO_FOOT = 3.28084
@@ -206,19 +208,18 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
     alpha = self._pre_active_fade.alpha
 
     speed_limit_active = ui_state.speed_limit_mode != SpeedLimitMode.off
-    arrow_drawn = False
 
     if speed_limit_active:
       self._draw_sign_main(sign_rect, alpha)
       if self.speed_limit_assist_state == AssistState.preActive:
-        arrow_drawn = self._draw_pre_active_arrow(sign_rect)
+        self._draw_pre_active_arrow(sign_rect)
       else:
         self._draw_ahead_info(sign_rect)
 
     # the FrogPilot Test Info sign is independent of Speed Limit Assist: it is the whole point that
     # the controller can be tried while the assist itself is off
     if self.slc_enabled and self.slc_test_info:
-      self._draw_slc_sign(sign_rect, self.SLC_GAP_ARROW if arrow_drawn else 0)
+      self._draw_slc_sign()
 
   def _draw_sign_main(self, rect, alpha=1.0):
     speed_limit_warning_enabled = ui_state.speed_limit_mode is not None and ui_state.speed_limit_mode >= SpeedLimitMode.warning
@@ -242,18 +243,23 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
     else:
       self._render_mutcd(rect, limit_str, sub_text, txt_color, has_limit, alpha)
 
-  SLC_GAP = 52  # clears the existing sign's offset badge and its circle overhang
-  SLC_GAP_ARROW = 220  # plus the pre-active arrow when that one is on screen
+  def _draw_slc_sign(self):
+    """Test Info: the speed the FrogPilot speed limit controller would set right now, in cyan.
 
-  def _draw_slc_sign(self, main_rect: rl.Rectangle, extra_gap: int = 0):
-    """Test Info: the speed the FrogPilot speed limit controller would set right now, in cyan."""
-    x = main_rect.x + main_rect.width + self.SLC_GAP + extra_gap
-    if x + main_rect.width > self._rect.x + self._rect.width:
-      return
+    It sits at the bottom of the road view next to the driver monitoring icon - the top of the screen
+    is where the rear view mirror hangs in most cars, which hid the sign when it was drawn beside the
+    regular speed limit sign.
+    """
+    width = UI_CONFIG.set_speed_width_metric if ui_state.is_metric else UI_CONFIG.set_speed_width_imperial
+    radius = (width + 18) / 2
+    rhd = bool(ui_state.sm["driverMonitoringState"].isRHD)
+    x, y = slc_sign_center(self._rect.x, self._rect.y, self._rect.width, self._rect.height, radius, rhd,
+                           get_bottom_dev_ui_offset())
+    if (x - radius < self._rect.x or x + radius > self._rect.x + self._rect.width or
+        y - radius < self._rect.y or y + radius > self._rect.y + self._rect.height):
+      return  # the screen is too small for a sign next to the icon
 
-    rect = rl.Rectangle(x, main_rect.y, main_rect.width, main_rect.height)
-    center = rl.Vector2(rect.x + rect.width / 2, rect.y + rect.height / 2)
-    radius = (rect.width + 18) / 2
+    center = rl.Vector2(x, y)
 
     rl.draw_circle_v(center, radius, rl.Color(0, 0, 0, 140))
     rl.draw_ring(center, radius * 0.88, radius, 0, 360, 36, SLC_COLOR)
@@ -268,7 +274,7 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       caption = f"{limit}{'+' if offset >= 0 else '-'}{abs(offset)}" if offset else str(limit)
       self._draw_text_centered(self.font_demi, caption, 26, rl.Vector2(center.x, center.y + radius * 0.55), Colors.GREY)
 
-  def _draw_pre_active_arrow(self, sign_rect) -> bool:
+  def _draw_pre_active_arrow(self, sign_rect) -> None:
     _, txt_icon, icon_alpha, _, _ = SpeedLimitAlertRenderer.speed_limit_pre_active_icon_helper(self)
     if icon_alpha > 0 and txt_icon != self.arrow_blank:
       sign_margin = 12
@@ -277,9 +283,6 @@ class SpeedLimitRenderer(Widget, SpeedLimitAlertRenderer):
       arrow_y = sign_rect.y + (sign_rect.height - txt_icon.height) / 2
       color = rl.Color(255, 255, 255, int(icon_alpha))
       rl.draw_texture_ex(txt_icon, rl.Vector2(arrow_x, arrow_y), 0.0, 1.0, color)
-      return True
-
-    return False
 
   def _render_vienna(self, rect, val, sub, color, has_limit, alpha=1.0):
     center = rl.Vector2(rect.x + rect.width / 2, rect.y + rect.height / 2)

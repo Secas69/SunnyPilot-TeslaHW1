@@ -44,6 +44,7 @@ MAP_SERVICE = "liveMapDataSP"
 PREFERRED_STREAMS = (VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD)
 
 LOG_READING_INTERVAL = 10.  # s, rate limit for the "reading changed" log line
+LOG_DIAGNOSTIC_INTERVAL = 30.  # s, keep saying what the model sees so a silent reader can be debugged
 
 
 def services_for(fields: list[str]) -> list[str]:
@@ -150,12 +151,17 @@ def main() -> None:
   state = np.zeros(len(outputs), np.float32)
   last_logged_limit = -1.0
   last_logged_time = 0.0
+  last_diagnostic_time = 0.0
 
   while True:
     buf = client.recv(1000)
     sm.update(0)
 
     if buf is None or client.frame_id < state[outputs["nextFrameId"]]:
+      if time.monotonic() - last_diagnostic_time > LOG_DIAGNOSTIC_INTERVAL:
+        last_diagnostic_time = time.monotonic()
+        cloudlog.info("speed limit reader: waiting for frame " + f"{int(state[outputs['nextFrameId']])}, " +
+                      f"camera at {client.frame_id}")
       continue
 
     text = np.frombuffer("\0".join(str(reader.read(field)) for field in model_info["text"]).encode(), np.uint8)
@@ -179,6 +185,16 @@ def main() -> None:
     for name, idx in reading_fields:
       setattr(message.speedLimitReading, name, float(state[idx]))
     pm.send("speedLimitReading", message)
+
+    if time.monotonic() - last_diagnostic_time > LOG_DIAGNOSTIC_INTERVAL:
+      last_diagnostic_time = time.monotonic()
+      try:
+        mode = int(state[outputs["mode"]]) if "mode" in outputs else -1
+        cloudlog.info("speed limit reader: " + f"frame {buf.width}x{buf.height} stride {buf.stride} uv {buf.uv_offset}, " +
+                      f"mode {mode}, next frame {int(state[outputs['nextFrameId']])}, " +
+                      f"state {[round(float(v), 2) for v in state]}")
+      except (IndexError, KeyError, ValueError, TypeError):
+        cloudlog.warning(f"speed limit reader: unexpected model output {state.tolist()}")
 
     speed_limit = float(state[outputs["speedLimit"]])
     if speed_limit != last_logged_limit and time.monotonic() - last_logged_time > LOG_READING_INTERVAL:
