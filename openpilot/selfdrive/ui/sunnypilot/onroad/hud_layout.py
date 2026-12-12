@@ -15,7 +15,7 @@ SLC_SIGN_GAP = 14  # between the driver monitoring icon and the FrogPilot Test I
 
 def driver_monitor_center(rect_x: float, rect_y: float, rect_width: float, rect_height: float,
                           rhd: bool, dev_ui_offset: float) -> tuple[float, float]:
-  """Centre of the driver monitoring icon: the bottom corner on the driver's side."""
+  """Center of the driver monitoring icon: the bottom corner on the driver's side."""
   offset = UI_BORDER_SIZE + BTN_SIZE // 2
   x = rect_x + (rect_width - offset if rhd else offset)
   y = rect_y + rect_height - offset - dev_ui_offset
@@ -24,7 +24,7 @@ def driver_monitor_center(rect_x: float, rect_y: float, rect_width: float, rect_
 
 def slc_sign_center(rect_x: float, rect_y: float, rect_width: float, rect_height: float, radius: float,
                     rhd: bool, dev_ui_offset: float) -> tuple[float, float]:
-  """Centre of the Test Info sign: at the bottom, next to the driver monitoring icon.
+  """Center of the Test Info sign: at the bottom, next to the driver monitoring icon.
 
   The icon sits in the bottom corner of the driver's side, so the sign goes to its right on left hand
   drive cars and mirrored to its left on right hand drive cars. It stays at the icon's height, which

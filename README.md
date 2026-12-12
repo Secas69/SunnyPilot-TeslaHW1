@@ -109,11 +109,19 @@ switch off and on again.
 
 What it does, per cycle:
 
-- **Sources**: the car's own dashboard limit (brand dependent - Tesla reports none), the OpenStreetMap
-  data from mapd (including the upcoming limit for lookahead), the camera sign reader
-  (`speed_limit_reader`, own model, runs on one core with SCHED_STRIDE-like idle priority) and the
+- **Sources**: the car's own dashboard limit (brand dependent), the OpenStreetMap data from mapd
+  (including the upcoming limit for lookahead), the camera sign reader (`speed_limit_reader`) and the
   navigation route. Which one wins is configurable: a fixed priority order, always the highest or
   always the lowest reported limit.
+- **Camera sign reader**: SignNet finds the signs in the top band of the road camera frame and a
+  classifier reads their number, both from
+  [sunnypilot.smartspeed](https://github.com/cristianku/sunnypilot.smartspeed) (MIT code, weights
+  CC BY-NC-SA 4.0 - non-commercial, see `openpilot/sunnypilot/speed_limit_reader/assets/models/NOTICE.md`).
+  It runs on the CPU with one thread pinned to a little core (not the camera's core) at batch priority,
+  samples every 1.6 s and only publishes a number once it has seen it in two consecutive samples; the
+  number then stays until another one is confirmed, or for two minutes without one. It knows the
+  European and US sign sets; `SLCSignUnit` picks km/h (default) or mph, independently of the unit shown
+  on screen.
 - **Offsets** per speed band (km/h bands in metric, mph bands in imperial), a **fallback** when no
   source knows a limit (keep the last limit, keep the set speed, or ask for experimental mode), an
   optional **confirmation** for limit changes (always in the low speed band, otherwise per direction;

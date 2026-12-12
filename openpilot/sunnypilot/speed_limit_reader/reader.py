@@ -6,93 +6,114 @@ See the LICENSE.md file in the root directory for more details.
 
 Camera speed limit sign reader.
 
-Ported from FrogPilot (https://github.com/FrogAi/FrogPilot, MIT licensed). The network is a small
-stateful model: it is handed the raw road camera frame plus a context of vehicle and map state, and
-it decides itself which frame to look at next (nextFrameId) and in which mode it runs (nextMode).
-It only publishes a reading - deciding what to do with it is the speed limit controller's job.
+The networks come from sunnypilot.smartspeed (MIT, https://github.com/cristianku/sunnypilot.smartspeed) and are run
+here with onnxruntime on the CPU: SignNet finds the signs in the top band of the road camera frame, the classifier
+reads the number of each box. The weights are CC BY-NC-SA 4.0 (see assets/models/NOTICE.md), so this part of the fork
+must not be used commercially.
+
+It only publishes a reading - deciding what to do with it is the speed limit controller's job. A number becomes the
+reading when it is read in two samples, and it stays until another one is confirmed; without a confirmed reading for
+HOLD_SECONDS the reading falls back to "unknown", so an old sign cannot keep a limit alive forever.
 """
-import functools
 import json
 import os
 import time
 from pathlib import Path
 
-import MNN
 import numpy as np
+import onnxruntime
 
-from openpilot.cereal import custom, messaging
+from openpilot.cereal import messaging
 from openpilot.cereal.visionipc import VisionStreamType
+from openpilot.common.params import Params
 from openpilot.common.realtime import set_core_affinity
 from openpilot.common.swaglog import cloudlog
+from openpilot.sunnypilot.speed_limit_reader import vision
 from msgq.visionipc import VisionIpcClient
 
-MODEL_PATH = Path(__file__).resolve().parent / "assets" / "speed_limit_reader.mnn"
-MODEL_INPUTS = ("frame", "text", "context")
-MODEL_MODES = ("0", "1")
+ASSETS = Path(__file__).resolve().parent / "assets"
+MODELS = ASSETS / "models"
 
-# The model asks for FrogPilot's field names; map them onto the services and parameters this fork has.
-# FrogPilot reads a dedicated frogpilotCarState service and a mapdOut message, this fork has carState
-# and keeps the map data in memory parameters instead.
-SERVICE_ALIASES = {
-  "livePose": "deviceMotion",
-  "frogpilotCarState": "carState",
-}
-PARAM_SERVICES = ("mapdOut",)
-MAP_SERVICE = "liveMapDataSP"
+# A frame takes about 0.63 s on a little core with one thread, so the reader samples slowly and deliberately: it then
+# uses about a third of that core. sunnypilot.smartspeed compiles the same networks for the GPU instead, which is what
+# a production build would need. The core must not be camerad's (it runs on the isolated core 6).
+READER_CORE = 3
+THREADS = 1
+SAMPLE_INTERVAL = 1.6  # s between two frames handed to the networks
+PUBLISH_INTERVAL = 1.0  # s between two readings published without a change
+CONFIRM_FRAMES = 2  # a number becomes the reading when read in this many samples
+CONFIRM_SECONDS = 3.2  # ... within this window, i.e. in two consecutive samples
+HOLD_SECONDS = 120.0  # a confirmed number is dropped when nothing confirmed it for this long
+LOG_INTERVAL = 10.0  # s between two "reading changed" log lines
 
-# a sign is small and far away, so prefer the narrow road camera and fall back to the wide one
+# the road camera is the narrow stream on this fork, the wide one is only a fall back
 PREFERRED_STREAMS = (VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD)
 
-LOG_READING_INTERVAL = 10.  # s, rate limit for the "reading changed" log line
-LOG_DIAGNOSTIC_INTERVAL = 30.  # s, keep saying what the model sees so a silent reader can be debugged
+# the unit written on the signs, not the unit of the display: a 50 is 50 km/h in Germany even with miles on screen.
+SIGN_UNITS = {0: ("DE", "km/h"), 1: ("US", "mph")}
 
 
-def services_for(fields: list[str]) -> list[str]:
-  services = set()
-  for field in fields:
-    service = field.split(".", 1)[0]
-    if service in PARAM_SERVICES:
-      # map context comes from the published map data, not from the model's field name
-      services.add(MAP_SERVICE)
-    else:
-      services.add(SERVICE_ALIASES.get(service, service))
-  return sorted(services)
+def sign_unit_setting(params) -> int:
+  """The SLCSignUnit parameter as a number: the parameters hand out strings.
+
+  A build whose parameter list predates the setting raises UnknownKeyName, so everything is guarded: without the
+  setting the reader keeps to km/h, which is right for the metric sign set."""
+  try:
+    return int(params.get("SLCSignUnit") or 0)
+  except Exception:
+    return 0
 
 
-class FieldReader:
-  """Resolves the model's dotted field names against this fork's cereal services and map parameters."""
+def sign_country(unit_setting: int, meta: dict) -> tuple[np.ndarray, str]:
+  """The classifier's country one hot and the unit of the numbers on the signs, for a SLCSignUnit value."""
+  code, unit = SIGN_UNITS.get(unit_setting, SIGN_UNITS[0])
+  one_hot = np.zeros((1, len(meta["country_codes"])), np.float32)
+  one_hot[0, meta["country_codes"].index(code)] = 1.0
+  return one_hot, unit
 
-  def __init__(self, sm: messaging.SubMaster):
-    self.sm = sm
 
-  def read(self, field: str) -> float | str | bool:
-    service, path = field.split(".", 1)
+class Memory:
+  """The confirmed reading: a number seen CONFIRM_FRAMES times within CONFIRM_SECONDS, kept until another is
+  confirmed or until HOLD_SECONDS pass without one."""
 
-    if service in PARAM_SERVICES:
-      return self._read_map(path)
+  def __init__(self):
+    self.limit = 0.0  # m/s, the confirmed number
+    self.sign = 0.0  # m/s, the last number read
+    self.agreement = 0.0
+    self.confirmed_at = 0.0
+    self._candidate = None
+    self._candidate_count = 0
+    self._candidate_since = 0.0
 
-    service = SERVICE_ALIASES.get(service, service)
-    if path == "age":
-      return time.monotonic() - self.sm.recv_time[service]
-    if path == "alive":
-      return self.sm.alive[service]
-    return functools.reduce(getattr, path.split("."), self.sm[service])
+  def current(self, now: float) -> float:
+    """The reading to publish: the confirmed limit, or 0 when nothing confirmed it for HOLD_SECONDS."""
+    if self.limit and now - self.confirmed_at > HOLD_SECONDS:
+      self.limit = 0.0
+    return self.limit
 
-  def _read_map(self, path: str) -> float | str | bool:
-    map_data = self.sm[MAP_SERVICE]
-    if path == "alive":
-      return self.sm.alive[MAP_SERVICE]
-    if path == "tileLoaded":
-      # a road name is only known once mapd matched the position to a way
-      return bool(map_data.roadName)
-    if path == "roadName":
-      return map_data.roadName
-    if path == "wayId":
-      # this fork's mapd does not expose way ids; 0 means "unknown", which is what a missing match is
-      return 0
-    if path == "wayRef":
-      return ""
-    raise AttributeError(path)
+  def update(self, number, unit: str, confidence: float, now: float) -> None:
+    speed = vision.sign_mps(number, unit)
+    if speed is None:
+      return
+
+    self.sign = speed
+    self.agreement = confidence
+
+    if self._candidate is None or speed != self._candidate or now - self._candidate_since > CONFIRM_SECONDS:
+      self._candidate, self._candidate_count, self._candidate_since = speed, 1, now
+      return
+
+    self._candidate_count += 1
+    if self._candidate_count >= CONFIRM_FRAMES:
+      self.limit = speed
+      self.confirmed_at = now
+      self._candidate, self._candidate_count = None, 0
+
+
+def best_number(signs: list[dict]) -> dict | None:
+  """The most confident sign of a frame that carries a number (a road sign has none and must not hide it)."""
+  numbered = [sign for sign in signs if sign["speed"] is not None]
+  return max(numbered, key=lambda sign: sign["confidence"]) if numbered else None
 
 
 def connect_road_stream() -> VisionIpcClient:
@@ -116,93 +137,102 @@ def connect_road_stream() -> VisionIpcClient:
 
 
 def main() -> None:
-  set_core_affinity([6])
-  os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
-
-  if not MODEL_PATH.is_file():
-    cloudlog.error(f"speed limit reader model missing at {MODEL_PATH}")
-    while True:
-      time.sleep(3600)
-
-  runtime = MNN.nn.create_runtime_manager(({"backend": "CPU", "numThread": 1},))
-  modes = [MNN.nn.load_module_from_file(str(MODEL_PATH), list(MODEL_INPUTS), [mode], runtime_manager=runtime)
-           for mode in MODEL_MODES]
-  model_info = json.loads(modes[0].get_info()["bizCode"])
-  outputs = {name: idx for idx, name in enumerate(model_info["outputs"])}
-  reading_fields = [(name, idx) for name, idx in outputs.items() if name in custom.SpeedLimitReading.schema.fieldnames]
-  cloudlog.info(f"speed limit reader model loaded, reads {reading_fields}")
-
-  fields = model_info["numbers"] + model_info["text"]
-  sm = messaging.SubMaster(services_for(fields))
-  reader = FieldReader(sm)
-
-  # fail loudly once if the model wants something this fork cannot provide, instead of publishing nonsense
+  set_core_affinity([READER_CORE])
   try:
-    for field in fields:
-      reader.read(field)
-  except (AttributeError, KeyError):
-    cloudlog.exception("speed limit reader model requests fields this fork does not have")
-    while True:
-      time.sleep(3600)
+    # a little core, at the back of the queue: the reader is never more important than driving
+    os.sched_setscheduler(0, os.SCHED_BATCH, os.sched_param(0))
+  except OSError:
+    pass
+
+  for name in ("signnet.onnx", "classifier.onnx", "classes.json"):
+    path = MODELS / name
+    if not path.is_file() or path.stat().st_size < 1000:
+      cloudlog.error(f"speed limit reader model missing or truncated at {path}")
+      while True:
+        time.sleep(3600)
+
+  params = Params()
+  meta = json.loads((MODELS / "classes.json").read_text())
+  classes = meta["classes"]
+
+  options = onnxruntime.SessionOptions()
+  options.intra_op_num_threads = THREADS
+  options.inter_op_num_threads = 1
+  finder_session = onnxruntime.InferenceSession(str(MODELS / "signnet.onnx"), options,
+                                                providers=["CPUExecutionProvider"])
+  reader_session = onnxruntime.InferenceSession(str(MODELS / "classifier.onnx"), options,
+                                                providers=["CPUExecutionProvider"])
+  finder_input = finder_session.get_inputs()[0].name
+  classifier_inputs = [i.name for i in reader_session.get_inputs()]
+  cloudlog.info(f"speed limit reader loaded {len(classes)} sign classes")
+
+  def finder(band: np.ndarray) -> np.ndarray:
+    return np.asarray(finder_session.run(None, {finder_input: band})[0])
+
+  def classifier(crop: np.ndarray, country: np.ndarray) -> np.ndarray:
+    return np.asarray(reader_session.run(None, {classifier_inputs[0]: crop, classifier_inputs[1]: country})[0])
+
+  def classify(crop: np.ndarray) -> np.ndarray:
+    # the country one hot is swapped when the setting changes, so read it at call time
+    return classifier(crop, country)
 
   pm = messaging.PubMaster(["speedLimitReading"])
   client = connect_road_stream()
+  inputs: dict[tuple[int, int], vision.SignNetInput] = {}
+  memory = Memory()
+  unit_setting = sign_unit_setting(params)
+  country, unit = sign_country(unit_setting, meta)
 
-  state = np.zeros(len(outputs), np.float32)
-  last_logged_limit = -1.0
-  last_logged_time = 0.0
-  last_diagnostic_time = 0.0
+  last_sample = 0.0
+  last_publish = -1e9
+  last_log = -1e9
+  last_error = -1e9
 
   while True:
     buf = client.recv(1000)
-    sm.update(0)
-
-    if buf is None or client.frame_id < state[outputs["nextFrameId"]]:
-      if time.monotonic() - last_diagnostic_time > LOG_DIAGNOSTIC_INTERVAL:
-        last_diagnostic_time = time.monotonic()
-        cloudlog.info("speed limit reader: waiting for frame " + f"{int(state[outputs['nextFrameId']])}, " +
-                      f"camera at {client.frame_id}")
+    if buf is None:
       continue
 
-    text = np.frombuffer("\0".join(str(reader.read(field)) for field in model_info["text"]).encode(), np.uint8)
-    numbers = [reader.read(field) for field in model_info["numbers"]]
-    context = np.array([client.frame_id, buf.width, buf.height, buf.stride, buf.uv_offset, *numbers, *state], np.float32)
+    now = time.monotonic()
+    if now - last_sample >= SAMPLE_INTERVAL:
+      last_sample = now
 
-    try:
-      frame = np.frombuffer(buf.data, dtype=np.uint8)
-      frame_input = MNN.expr.const(frame, [frame.size], MNN.expr.NCHW, MNN.expr.uint8)
-      text_input = MNN.expr.const(text, [text.size], MNN.expr.NCHW, MNN.expr.uint8)
-      context_input = MNN.expr.const(context, [context.size], MNN.expr.NCHW, MNN.expr.float)
-      state = modes[int(state[outputs["nextMode"]])].forward([frame_input, text_input, context_input])[0].read().copy()
-    except Exception:
-      cloudlog.exception("speed limit reader inference failed")
-      state = np.zeros(len(outputs), np.float32)
-      time.sleep(0.5)
-      continue
+      current_unit_setting = sign_unit_setting(params)
+      if current_unit_setting != unit_setting:
+        unit_setting = current_unit_setting
+        country, unit = sign_country(unit_setting, meta)
 
-    message = messaging.new_message("speedLimitReading")
-    message.valid = True
-    for name, idx in reading_fields:
-      setattr(message.speedLimitReading, name, float(state[idx]))
-    pm.send("speedLimitReading", message)
+      frame = np.frombuffer(buf.data, np.uint8)
+      y, uv = vision.nv12_planes(frame, buf.width, buf.height, buf.stride, buf.uv_offset)
+      sign_input = inputs.get((buf.width, buf.height))
+      if sign_input is None:
+        sign_input = inputs[(buf.width, buf.height)] = vision.SignNetInput(buf.width, buf.height)
 
-    if time.monotonic() - last_diagnostic_time > LOG_DIAGNOSTIC_INTERVAL:
-      last_diagnostic_time = time.monotonic()
       try:
-        mode = int(state[outputs["mode"]]) if "mode" in outputs else -1
-        cloudlog.info("speed limit reader: " + f"frame {buf.width}x{buf.height} stride {buf.stride} uv {buf.uv_offset}, " +
-                      f"mode {mode}, next frame {int(state[outputs['nextFrameId']])}, " +
-                      f"state {[round(float(v), 2) for v in state]}")
-      except (IndexError, KeyError, ValueError, TypeError):
-        cloudlog.warning(f"speed limit reader: unexpected model output {state.tolist()}")
+        signs = vision.read_signs(y, uv, sign_input, finder, classify, classes)
+      except Exception:
+        if now - last_error > 60.0:
+          last_error = now
+          cloudlog.exception("speed limit reader inference failed")
+        signs = []
 
-    speed_limit = float(state[outputs["speedLimit"]])
-    if speed_limit != last_logged_limit and time.monotonic() - last_logged_time > LOG_READING_INTERVAL:
-      sign = float(state[outputs["signSpeedLimit"]])
-      agreement = float(state[outputs["signAgreement"]])
-      cloudlog.info(f"speed limit reading: {speed_limit:.2f} m/s (sign {sign:.2f}, agreement {agreement:.2f})")
-      last_logged_limit = speed_limit
-      last_logged_time = time.monotonic()
+      best = best_number(signs)
+      if best is not None:
+        memory.update(best["speed"], unit, best["confidence"], now)
+        if memory.limit and now - last_log > LOG_INTERVAL:
+          last_log = now
+          boxes = [(s["class"], round(s["confidence"], 2)) for s in signs]
+          cloudlog.info(f"speed limit reader: {best['class']} -> {memory.limit * 3.6:.0f} km/h, boxes {boxes}")
+
+    if now - last_publish >= PUBLISH_INTERVAL:
+      last_publish = now
+      message = messaging.new_message("speedLimitReading")
+      message.valid = True
+      message.speedLimitReading.frameId = float(client.frame_id)
+      message.speedLimitReading.signSpeedLimit = float(memory.sign)
+      message.speedLimitReading.signAgreement = float(memory.agreement)
+      message.speedLimitReading.speedLimit = float(memory.current(now))
+      pm.send("speedLimitReading", message)
 
 
 if __name__ == "__main__":
