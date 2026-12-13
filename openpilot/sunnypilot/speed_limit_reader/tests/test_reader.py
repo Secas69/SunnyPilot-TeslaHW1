@@ -12,9 +12,9 @@ import numpy as np
 
 from openpilot.sunnypilot.speed_limit_reader import vision
 from openpilot.sunnypilot.speed_limit_reader.reader import (
-  CONFIRM_SECONDS, HOLD_SECONDS, MODELS, PLAUSIBLE_JUMP, PLAUSIBLE_JUMP_HIGH, PLAUSIBLE_JUMP_HIGH_ABOVE_EPS,
-  PLAUSIBLE_JUMP_HIGH_ABOVE_KPH, REFERENCE_MAX_AGE, SINGLE_CONFIRM_CONFIDENCE, Memory, _reference_limit, best_number,
-  main, sign_country, sign_unit_setting,
+  CONFIRM_SECONDS, FAST_ABOVE_EPS, FAST_ABOVE_KPH, HOLD_SECONDS, MODELS, PLAUSIBLE_JUMP, PLAUSIBLE_JUMP_HIGH,
+  REFERENCE_MAX_AGE, SINGLE_CONFIRM_CONFIDENCE, Memory, _driving_fast, _reference_limit, best_number, main,
+  sign_country, sign_unit_setting,
 )
 
 KMH_TO_MS = 1 / 3.6
@@ -127,43 +127,25 @@ class TestMemory(unittest.TestCase):
                              reference=50 * KMH_TO_MS + PLAUSIBLE_JUMP)
     self.assertTrue(accepted)
 
-  def test_above_100_the_window_is_wider(self):
-    # a 120 limit in the map and a 96 sign: 24 km/h apart, taken at once only because the reference is above 100
+  def test_while_driving_fast_the_window_is_wider(self):
+    # 24 km/h from the reference: taken at once only when the car itself is above 100
     memory = Memory()
-    accepted = memory.update(96.0, "km/h", 0.99, now=100.0, reference=120 * KMH_TO_MS)
+    accepted = memory.update(96.0, "km/h", 0.99, now=100.0, reference=120 * KMH_TO_MS, wide_window=True)
     self.assertTrue(accepted)
     self.assertAlmostEqual(memory.limit, 96 * KMH_TO_MS)
 
     memory = Memory()
-    accepted = memory.update(94.0, "km/h", 0.99, now=100.0, reference=120 * KMH_TO_MS)
-    self.assertFalse(accepted, "26 km/h apart is too far even above 100")
+    accepted = memory.update(96.0, "km/h", 0.99, now=100.0, reference=120 * KMH_TO_MS, wide_window=False)
+    self.assertFalse(accepted, "below 100 km/h the 20 km/h window is the one used")
 
     memory = Memory()
-    accepted = memory.update(124.0, "km/h", 0.99, now=100.0, reference=100 * KMH_TO_MS)
-    self.assertFalse(accepted, "24 km/h apart is too far with a 100 limit in the map")
-
-  def test_at_100_the_narrow_window_still_applies(self):
-    memory = Memory()
-    accepted = memory.update(121.0, "km/h", 0.99, now=100.0, reference=100 * KMH_TO_MS)
-    self.assertFalse(accepted, "at exactly 100 km/h the 20 km/h window is still the one used")
-
-    memory = Memory()
-    accepted = memory.update(119.0, "km/h", 0.99, now=100.0, reference=100 * KMH_TO_MS)
-    self.assertTrue(accepted)
+    accepted = memory.update(94.0, "km/h", 0.99, now=100.0, reference=120 * KMH_TO_MS, wide_window=True)
+    self.assertFalse(accepted, "26 km/h apart is too far even while driving fast")
 
   def test_the_wider_window_only_starts_above_100(self):
     self.assertGreater(PLAUSIBLE_JUMP_HIGH, PLAUSIBLE_JUMP)
-    self.assertGreater(PLAUSIBLE_JUMP_HIGH_ABOVE_EPS, 0.0)
-    self.assertAlmostEqual(PLAUSIBLE_JUMP_HIGH_ABOVE_KPH, 100.0)
-
-  def test_a_float32_hundred_stays_on_the_narrow_window(self):
-    # the limits arrive as float32, and float32(100/3.6) is a hair above 100/3.6
-    memory = Memory()
-    reference = np.float32(PLAUSIBLE_JUMP_HIGH_ABOVE_KPH / 3.6)
-    self.assertGreater(float(reference), PLAUSIBLE_JUMP_HIGH_ABOVE_KPH / 3.6)
-
-    accepted = memory.update(124.0, "km/h", 0.99, now=100.0, reference=float(reference))
-    self.assertFalse(accepted)
+    self.assertGreater(FAST_ABOVE_EPS, 0.0)
+    self.assertAlmostEqual(FAST_ABOVE_KPH, 100.0)
 
   def test_an_unsure_reading_is_never_taken_at_once(self):
     memory = Memory()
@@ -216,13 +198,16 @@ class TestSignCountry(unittest.TestCase):
 
 
 class FakeSubMaster:
-  def __init__(self, map_limit=0.0, map_valid=False, map_age=0.0, car_limit=0.0, car_age=0.0):
+  def __init__(self, map_limit=0.0, map_valid=False, map_age=0.0, car_limit=0.0, car_age=0.0,
+               v_ego=0.0, v_ego_age=0.0):
     from types import SimpleNamespace
     self.messages = {
       "liveMapDataSP": SimpleNamespace(speedLimitValid=map_valid, speedLimit=map_limit),
       "carStateSP": SimpleNamespace(speedLimit=car_limit),
+      "carState": SimpleNamespace(vEgo=v_ego),
     }
-    self.recv_time = {"liveMapDataSP": 100.0 - map_age, "carStateSP": 100.0 - car_age}
+    self.recv_time = {"liveMapDataSP": 100.0 - map_age, "carStateSP": 100.0 - car_age,
+                      "carState": 100.0 - v_ego_age}
 
   def __getitem__(self, service):
     return self.messages[service]
@@ -247,6 +232,20 @@ class TestReference(unittest.TestCase):
 
   def test_without_any_limit_there_is_no_reference(self):
     self.assertEqual(_reference_limit(FakeSubMaster(), now=100.0), 0.0)
+
+
+class TestDrivingFast(unittest.TestCase):
+  def test_above_100_counts_as_fast(self):
+    self.assertTrue(_driving_fast(FakeSubMaster(v_ego=110 / 3.6), now=100.0))
+
+  def test_100_itself_is_not_fast(self):
+    self.assertFalse(_driving_fast(FakeSubMaster(v_ego=100 / 3.6), now=100.0))
+
+  def test_a_noisy_hundred_does_not_flip(self):
+    self.assertFalse(_driving_fast(FakeSubMaster(v_ego=(FAST_ABOVE_KPH + FAST_ABOVE_EPS / 2) / 3.6), now=100.0))
+
+  def test_a_stale_or_missing_speed_is_not_fast(self):
+    self.assertFalse(_driving_fast(FakeSubMaster(v_ego=130 / 3.6, v_ego_age=REFERENCE_MAX_AGE + 1), now=100.0))
 
 
 class TestSigns(unittest.TestCase):

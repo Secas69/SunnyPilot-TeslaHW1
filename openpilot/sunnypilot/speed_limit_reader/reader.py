@@ -45,9 +45,9 @@ CONFIRM_FRAMES = 2  # a number becomes the reading when read in this many sample
 CONFIRM_SECONDS = 3.2  # ... within this window, i.e. in two consecutive samples
 SINGLE_CONFIRM_CONFIDENCE = 0.95  # a reading this sure is taken at once, if it fits what the car already knows
 PLAUSIBLE_JUMP = 20 / 3.6  # m/s a single reading may differ from the map or the dashboard limit
-PLAUSIBLE_JUMP_HIGH = 25 / 3.6  # ... and above the limit below, where limits sit closer together
-PLAUSIBLE_JUMP_HIGH_ABOVE_KPH = 100.0  # km/h, map or dashboard limit above which the wider window applies
-PLAUSIBLE_JUMP_HIGH_ABOVE_EPS = 0.01  # km/h: the limits arrive as float32, so 100 must not tip over by rounding
+PLAUSIBLE_JUMP_HIGH = 25 / 3.6  # ... and while driving above FAST_ABOVE_KPH, where a sign stays in view longer
+FAST_ABOVE_KPH = 100.0  # km/h of own speed above which the wider window applies
+FAST_ABOVE_EPS = 0.5  # km/h above the threshold, so that a noisy 100 does not flip the window
 REFERENCE_MAX_AGE = 3.0  # s a map or dashboard limit may be old before it stops being a yardstick
 HOLD_SECONDS = 120.0  # a confirmed number is dropped when nothing confirmed it for this long
 LOG_INTERVAL = 10.0  # s between two "reading changed" log lines
@@ -98,9 +98,11 @@ class Memory:
       self.limit = 0.0
     return self.limit
 
-  def update(self, number, unit: str, confidence: float, now: float, reference: float = 0.0) -> bool:
+  def update(self, number, unit: str, confidence: float, now: float, reference: float = 0.0,
+             wide_window: bool = False) -> bool:
     """Takes one reading. Returns True when it confirmed the limit right away: a reading that sure, and that close to
-    what the map or the dashboard already says, does not need a second frame - at speed a sign is often only in one."""
+    what the map or the dashboard already says, does not need a second frame - at speed a sign is often only in one.
+    wide_window widens the distance a single reading may have to the reference, for use while driving fast."""
     speed = vision.sign_mps(number, unit)
     if speed is None:
       return False
@@ -110,8 +112,7 @@ class Memory:
 
     # a single reading is only taken when there is something to check it against: without a map or dashboard limit
     # the frame has to be seen twice like any other
-    wide = reference * 3.6 > PLAUSIBLE_JUMP_HIGH_ABOVE_KPH + PLAUSIBLE_JUMP_HIGH_ABOVE_EPS
-    window = PLAUSIBLE_JUMP_HIGH if wide else PLAUSIBLE_JUMP
+    window = PLAUSIBLE_JUMP_HIGH if wide_window else PLAUSIBLE_JUMP
     plausible = reference >= MIN_LIMIT and abs(speed - reference) <= window
     if confidence >= SINGLE_CONFIRM_CONFIDENCE and plausible:
       self.limit = speed
@@ -136,6 +137,13 @@ def best_number(signs: list[dict]) -> dict | None:
   """The most confident sign of a frame that carries a number (a road sign has none and must not hide it)."""
   numbered = [sign for sign in signs if sign["speed"] is not None]
   return max(numbered, key=lambda sign: sign["confidence"]) if numbered else None
+
+
+def _driving_fast(sm, now: float) -> bool:
+  """Whether the car itself drives above FAST_ABOVE_KPH: missing or stale state counts as not fast."""
+  if now - sm.recv_time["carState"] > REFERENCE_MAX_AGE:
+    return False
+  return float(sm["carState"].vEgo) * 3.6 > FAST_ABOVE_KPH + FAST_ABOVE_EPS
 
 
 def _reference_limit(sm, now: float) -> float:
@@ -222,7 +230,7 @@ def main() -> None:
     return classifier(crop, country)
 
   pm = messaging.PubMaster(["speedLimitReading"])
-  sm = messaging.SubMaster(["liveMapDataSP", "carStateSP"])
+  sm = messaging.SubMaster(["liveMapDataSP", "carStateSP", "carState"])
   client = connect_road_stream()
   inputs: dict[tuple[int, int], vision.SignNetInput] = {}
   memory = Memory()
@@ -266,7 +274,7 @@ def main() -> None:
       best = best_number(signs)
       if best is not None:
         reference = _reference_limit(sm, now)
-        accepted = memory.update(best["speed"], unit, best["confidence"], now, reference)
+        accepted = memory.update(best["speed"], unit, best["confidence"], now, reference, _driving_fast(sm, now))
         if memory.limit and now - last_log > LOG_INTERVAL:
           last_log = now
           boxes = [(s["class"], round(s["confidence"], 2)) for s in signs]
