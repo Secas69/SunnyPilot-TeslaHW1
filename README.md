@@ -117,11 +117,12 @@ What it does, per cycle:
   classifier reads their number, both from
   [sunnypilot.smartspeed](https://github.com/cristianku/sunnypilot.smartspeed) (MIT code, weights
   CC BY-NC-SA 4.0 - non-commercial, see `openpilot/sunnypilot/speed_limit_reader/assets/models/NOTICE.md`).
-  It runs on the CPU with one thread pinned to a little core (not the camera's core) at batch priority,
-  samples every 1.6 s and only publishes a number once it has seen it in two consecutive samples; the
-  number then stays until another one is confirmed, or for two minutes without one. It knows the
-  European and US sign sets; `SLCSignUnit` picks km/h (default) or mph, independently of the unit shown
-  on screen.
+  It runs on the CPU with two threads at batch priority, kept off the camera's isolated core, samples
+  about once a second and publishes a number once it has seen it in two consecutive samples. A single
+  reading is taken at once only when it is very sure (95 %) and within 20 km/h of a fresh map or
+  dashboard limit - without such a reference every reading has to be seen twice. The number then stays
+  until another one is confirmed, or for two minutes without one. It knows the European and US sign sets; `SLCSignUnit` picks km/h (default) or mph,
+  independently of the unit shown on screen.
 - **Offsets** per speed band (km/h bands in metric, mph bands in imperial), a **fallback** when no
   source knows a limit (keep the last limit, keep the set speed, or ask for experimental mode), an
   optional **confirmation** for limit changes (always in the low speed band, otherwise per direction;

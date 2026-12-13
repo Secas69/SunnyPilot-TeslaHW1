@@ -12,7 +12,8 @@ import numpy as np
 
 from openpilot.sunnypilot.speed_limit_reader import vision
 from openpilot.sunnypilot.speed_limit_reader.reader import (
-  CONFIRM_SECONDS, HOLD_SECONDS, MODELS, Memory, best_number, main, sign_country, sign_unit_setting,
+  CONFIRM_SECONDS, HOLD_SECONDS, MODELS, PLAUSIBLE_JUMP, REFERENCE_MAX_AGE, SINGLE_CONFIRM_CONFIDENCE, Memory,
+  _reference_limit, best_number, main, sign_country, sign_unit_setting,
 )
 
 KMH_TO_MS = 1 / 3.6
@@ -86,6 +87,52 @@ class TestMemory(unittest.TestCase):
 
     self.assertEqual(memory.limit, 0.0)
 
+  def test_a_very_sure_reading_is_taken_at_once(self):
+    memory = Memory()
+    accepted = memory.update(50.0, "km/h", 0.99, now=100.0, reference=52 * KMH_TO_MS)
+
+    self.assertTrue(accepted)
+    self.assertAlmostEqual(memory.limit, 50 * KMH_TO_MS)
+
+  def test_a_sure_reading_far_from_the_car_needs_a_second_one(self):
+    memory = Memory()
+    accepted = memory.update(50.0, "km/h", 0.99, now=100.0, reference=100 * KMH_TO_MS)
+
+    self.assertFalse(accepted)
+    self.assertEqual(memory.limit, 0.0)
+
+    accepted = memory.update(50.0, "km/h", 0.99, now=100.8, reference=100 * KMH_TO_MS)
+    self.assertFalse(accepted, "a two sample confirmation is not a single reading")
+    self.assertAlmostEqual(memory.limit, 50 * KMH_TO_MS)
+
+  def test_without_a_reference_a_sure_reading_still_needs_two(self):
+    memory = Memory()
+    accepted = memory.update(50.0, "km/h", 0.99, now=100.0, reference=0.0)
+
+    self.assertFalse(accepted)
+    self.assertEqual(memory.limit, 0.0)
+
+    memory.update(50.0, "km/h", 0.99, now=100.8, reference=0.0)
+    self.assertAlmostEqual(memory.limit, 50 * KMH_TO_MS)
+
+  def test_the_plausibility_window_is_tight(self):
+    memory = Memory()
+    # 30 km/h away from the reference is no longer taken at once
+    accepted = memory.update(50.0, "km/h", 0.99, now=100.0, reference=80 * KMH_TO_MS)
+    self.assertFalse(accepted)
+
+    memory = Memory()
+    accepted = memory.update(50.0, "km/h", 0.99, now=100.0,
+                             reference=50 * KMH_TO_MS + PLAUSIBLE_JUMP)
+    self.assertTrue(accepted)
+
+  def test_an_unsure_reading_is_never_taken_at_once(self):
+    memory = Memory()
+    accepted = memory.update(50.0, "km/h", SINGLE_CONFIRM_CONFIDENCE - 0.01, now=100.0, reference=50 * KMH_TO_MS)
+
+    self.assertFalse(accepted)
+    self.assertEqual(memory.limit, 0.0)
+
   def test_miles_an_hour_are_converted(self):
     memory = Memory()
     memory.update(50.0, "mph", 0.9, now=100.0)
@@ -127,6 +174,40 @@ class TestSignCountry(unittest.TestCase):
         raise RuntimeError("UnknownKeyName")
 
     self.assertEqual(sign_unit_setting(OldBuild()), 0)
+
+
+class FakeSubMaster:
+  def __init__(self, map_limit=0.0, map_valid=False, map_age=0.0, car_limit=0.0, car_age=0.0):
+    from types import SimpleNamespace
+    self.messages = {
+      "liveMapDataSP": SimpleNamespace(speedLimitValid=map_valid, speedLimit=map_limit),
+      "carStateSP": SimpleNamespace(speedLimit=car_limit),
+    }
+    self.recv_time = {"liveMapDataSP": 100.0 - map_age, "carStateSP": 100.0 - car_age}
+
+  def __getitem__(self, service):
+    return self.messages[service]
+
+
+class TestReference(unittest.TestCase):
+  def test_a_fresh_map_limit_is_the_yardstick(self):
+    self.assertAlmostEqual(_reference_limit(FakeSubMaster(map_limit=50 * KMH_TO_MS, map_valid=True), now=100.0),
+                           50 * KMH_TO_MS)
+
+  def test_a_stale_map_limit_is_not(self):
+    self.assertEqual(_reference_limit(FakeSubMaster(map_limit=50 * KMH_TO_MS, map_valid=True,
+                                                    map_age=REFERENCE_MAX_AGE + 1), now=100.0), 0.0)
+
+  def test_the_dashboard_is_used_when_the_map_has_nothing(self):
+    self.assertAlmostEqual(_reference_limit(FakeSubMaster(map_limit=0.0, map_valid=False,
+                                                          car_limit=60 * KMH_TO_MS), now=100.0), 60 * KMH_TO_MS)
+
+  def test_a_stale_dashboard_is_not(self):
+    self.assertEqual(_reference_limit(FakeSubMaster(car_limit=60 * KMH_TO_MS, car_age=REFERENCE_MAX_AGE + 1),
+                                      now=100.0), 0.0)
+
+  def test_without_any_limit_there_is_no_reference(self):
+    self.assertEqual(_reference_limit(FakeSubMaster(), now=100.0), 0.0)
 
 
 class TestSigns(unittest.TestCase):
@@ -226,7 +307,6 @@ class TestProcess(unittest.TestCase):
 
   def test_it_stops_without_the_models(self):
     with unittest.mock.patch("openpilot.sunnypilot.speed_limit_reader.reader.MODELS") as models, \
-         unittest.mock.patch("openpilot.sunnypilot.speed_limit_reader.reader.set_core_affinity"), \
          unittest.mock.patch("openpilot.sunnypilot.speed_limit_reader.reader.time.sleep", side_effect=RuntimeError):
       models.__truediv__.return_value.is_file.return_value = False
       with self.assertRaises(RuntimeError):

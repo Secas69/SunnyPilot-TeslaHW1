@@ -12,8 +12,9 @@ reads the number of each box. The weights are CC BY-NC-SA 4.0 (see assets/models
 must not be used commercially.
 
 It only publishes a reading - deciding what to do with it is the speed limit controller's job. A number becomes the
-reading when it is read in two samples, and it stays until another one is confirmed; without a confirmed reading for
-HOLD_SECONDS the reading falls back to "unknown", so an old sign cannot keep a limit alive forever.
+reading when it is read in two samples, or in one when it is very sure and fits a fresh map or dashboard limit; it
+stays until another one is confirmed. Without a confirmed reading for HOLD_SECONDS the reading falls back to
+"unknown", so an old sign cannot keep a limit alive forever.
 """
 import json
 import os
@@ -26,7 +27,6 @@ import onnxruntime
 from openpilot.cereal import messaging
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.common.params import Params
-from openpilot.common.realtime import set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.speed_limit_reader import vision
 from msgq.visionipc import VisionIpcClient
@@ -34,15 +34,18 @@ from msgq.visionipc import VisionIpcClient
 ASSETS = Path(__file__).resolve().parent / "assets"
 MODELS = ASSETS / "models"
 
-# A frame takes about 0.63 s on a little core with one thread, so the reader samples slowly and deliberately: it then
-# uses about a third of that core. sunnypilot.smartspeed compiles the same networks for the GPU instead, which is what
-# a production build would need. The core must not be camerad's (it runs on the isolated core 6).
-READER_CORE = 3
-THREADS = 1
-SAMPLE_INTERVAL = 1.6  # s between two frames handed to the networks
+# Camerad is pinned to the isolated core 6 and the driving processes are real time, so the reader is kept off core 6
+# and at the back of the queue. Two threads take about 0.25-0.45 s a frame here, and the interval is counted from the
+# end of a frame, so a sample happens roughly every second and costs about a third of a core. sunnypilot.smartspeed
+# compiles the same networks for the GPU instead, which is what a production build would need.
+THREADS = 2
+SAMPLE_INTERVAL = 0.8  # s between the end of one frame and the start of the next
 PUBLISH_INTERVAL = 1.0  # s between two readings published without a change
 CONFIRM_FRAMES = 2  # a number becomes the reading when read in this many samples
 CONFIRM_SECONDS = 3.2  # ... within this window, i.e. in two consecutive samples
+SINGLE_CONFIRM_CONFIDENCE = 0.95  # a reading this sure is taken at once, if it fits what the car already knows
+PLAUSIBLE_JUMP = 20 / 3.6  # m/s a single reading may differ from the map or the dashboard limit
+REFERENCE_MAX_AGE = 3.0  # s a map or dashboard limit may be old before it stops being a yardstick
 HOLD_SECONDS = 120.0  # a confirmed number is dropped when nothing confirmed it for this long
 LOG_INTERVAL = 10.0  # s between two "reading changed" log lines
 
@@ -51,6 +54,7 @@ PREFERRED_STREAMS = (VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamTyp
 
 # the unit written on the signs, not the unit of the display: a 50 is 50 km/h in Germany even with miles on screen.
 SIGN_UNITS = {0: ("DE", "km/h"), 1: ("US", "mph")}
+MIN_LIMIT = 1.0  # m/s, below this a speed is "unknown"
 
 
 def sign_unit_setting(params) -> int:
@@ -91,17 +95,28 @@ class Memory:
       self.limit = 0.0
     return self.limit
 
-  def update(self, number, unit: str, confidence: float, now: float) -> None:
+  def update(self, number, unit: str, confidence: float, now: float, reference: float = 0.0) -> bool:
+    """Takes one reading. Returns True when it confirmed the limit right away: a reading that sure, and that close to
+    what the map or the dashboard already says, does not need a second frame - at speed a sign is often only in one."""
     speed = vision.sign_mps(number, unit)
     if speed is None:
-      return
+      return False
 
     self.sign = speed
     self.agreement = confidence
 
+    # a single reading is only taken when there is something to check it against: without a map or dashboard limit
+    # the frame has to be seen twice like any other
+    plausible = reference >= MIN_LIMIT and abs(speed - reference) <= PLAUSIBLE_JUMP
+    if confidence >= SINGLE_CONFIRM_CONFIDENCE and plausible:
+      self.limit = speed
+      self.confirmed_at = now
+      self._candidate, self._candidate_count = None, 0
+      return True
+
     if self._candidate is None or speed != self._candidate or now - self._candidate_since > CONFIRM_SECONDS:
       self._candidate, self._candidate_count, self._candidate_since = speed, 1, now
-      return
+      return False
 
     self._candidate_count += 1
     if self._candidate_count >= CONFIRM_FRAMES:
@@ -109,11 +124,29 @@ class Memory:
       self.confirmed_at = now
       self._candidate, self._candidate_count = None, 0
 
+    return False
+
 
 def best_number(signs: list[dict]) -> dict | None:
   """The most confident sign of a frame that carries a number (a road sign has none and must not hide it)."""
   numbered = [sign for sign in signs if sign["speed"] is not None]
   return max(numbered, key=lambda sign: sign["confidence"]) if numbered else None
+
+
+def _reference_limit(sm, now: float) -> float:
+  """What the map or the dashboard already says, in m/s (0 when neither knows): the yardstick for a single reading.
+
+  Stale values are ignored - a map limit from ten seconds ago may describe a road the car already left."""
+  map_data = sm["liveMapDataSP"]
+  if (float(map_data.speedLimitValid) > 0.5 and float(map_data.speedLimit) >= MIN_LIMIT and
+      now - sm.recv_time["liveMapDataSP"] <= REFERENCE_MAX_AGE):
+    return float(map_data.speedLimit)
+
+  car = float(sm["carStateSP"].speedLimit)
+  if car >= MIN_LIMIT and now - sm.recv_time["carStateSP"] <= REFERENCE_MAX_AGE:
+    return car
+
+  return 0.0
 
 
 def connect_road_stream() -> VisionIpcClient:
@@ -137,10 +170,17 @@ def connect_road_stream() -> VisionIpcClient:
 
 
 def main() -> None:
-  set_core_affinity([READER_CORE])
   try:
-    # a little core, at the back of the queue: the reader is never more important than driving
+    # at the back of the queue: the reader is never more important than driving
     os.sched_setscheduler(0, os.SCHED_BATCH, os.sched_param(0))
+  except OSError:
+    pass
+
+  try:
+    # every core but camerad's isolated one, so the reader can never take time from the camera
+    allowed = set(os.sched_getaffinity(0)) - {6}
+    if allowed:
+      os.sched_setaffinity(0, allowed)
   except OSError:
     pass
 
@@ -177,6 +217,7 @@ def main() -> None:
     return classifier(crop, country)
 
   pm = messaging.PubMaster(["speedLimitReading"])
+  sm = messaging.SubMaster(["liveMapDataSP", "carStateSP"])
   client = connect_road_stream()
   inputs: dict[tuple[int, int], vision.SignNetInput] = {}
   memory = Memory()
@@ -195,7 +236,7 @@ def main() -> None:
 
     now = time.monotonic()
     if now - last_sample >= SAMPLE_INTERVAL:
-      last_sample = now
+      sm.update(0)
 
       current_unit_setting = sign_unit_setting(params)
       if current_unit_setting != unit_setting:
@@ -216,13 +257,17 @@ def main() -> None:
           cloudlog.exception("speed limit reader inference failed")
         signs = []
 
+      last_sample = time.monotonic()
       best = best_number(signs)
       if best is not None:
-        memory.update(best["speed"], unit, best["confidence"], now)
+        reference = _reference_limit(sm, now)
+        accepted = memory.update(best["speed"], unit, best["confidence"], now, reference)
         if memory.limit and now - last_log > LOG_INTERVAL:
           last_log = now
           boxes = [(s["class"], round(s["confidence"], 2)) for s in signs]
-          cloudlog.info(f"speed limit reader: {best['class']} -> {memory.limit * 3.6:.0f} km/h, boxes {boxes}")
+          cloudlog.info("speed limit reader: " + f"{best['class']} ({best['confidence']:.2f}) -> " +
+                        f"{memory.limit * 3.6:.0f} km/h" + (", single reading" if accepted else "") +
+                        f", map/car {reference * 3.6:.0f} km/h, boxes {boxes}")
 
     if now - last_publish >= PUBLISH_INTERVAL:
       last_publish = now
