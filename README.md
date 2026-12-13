@@ -120,7 +120,8 @@ What it does, per cycle:
   It runs on the CPU with two threads at batch priority, kept off the camera's isolated core, samples
   about once a second and publishes a number once it has seen it in two consecutive samples. A single
   reading is taken at once only when it is very sure (95 %) and within 20 km/h of a fresh map or
-  dashboard limit - without such a reference every reading has to be seen twice. The number then stays
+  dashboard limit (25 km/h when that limit is above 100 km/h) - without such a reference every
+  reading has to be seen twice. The number then stays
   until another one is confirmed, or for two minutes without one. It knows the European and US sign sets; `SLCSignUnit` picks km/h (default) or mph,
   independently of the unit shown on screen.
 - **Offsets** per speed band (km/h bands in metric, mph bands in imperial), a **fallback** when no

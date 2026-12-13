@@ -12,8 +12,9 @@ import numpy as np
 
 from openpilot.sunnypilot.speed_limit_reader import vision
 from openpilot.sunnypilot.speed_limit_reader.reader import (
-  CONFIRM_SECONDS, HOLD_SECONDS, MODELS, PLAUSIBLE_JUMP, REFERENCE_MAX_AGE, SINGLE_CONFIRM_CONFIDENCE, Memory,
-  _reference_limit, best_number, main, sign_country, sign_unit_setting,
+  CONFIRM_SECONDS, HOLD_SECONDS, MODELS, PLAUSIBLE_JUMP, PLAUSIBLE_JUMP_HIGH, PLAUSIBLE_JUMP_HIGH_ABOVE_EPS,
+  PLAUSIBLE_JUMP_HIGH_ABOVE_KPH, REFERENCE_MAX_AGE, SINGLE_CONFIRM_CONFIDENCE, Memory, _reference_limit, best_number,
+  main, sign_country, sign_unit_setting,
 )
 
 KMH_TO_MS = 1 / 3.6
@@ -125,6 +126,44 @@ class TestMemory(unittest.TestCase):
     accepted = memory.update(50.0, "km/h", 0.99, now=100.0,
                              reference=50 * KMH_TO_MS + PLAUSIBLE_JUMP)
     self.assertTrue(accepted)
+
+  def test_above_100_the_window_is_wider(self):
+    # a 120 limit in the map and a 96 sign: 24 km/h apart, taken at once only because the reference is above 100
+    memory = Memory()
+    accepted = memory.update(96.0, "km/h", 0.99, now=100.0, reference=120 * KMH_TO_MS)
+    self.assertTrue(accepted)
+    self.assertAlmostEqual(memory.limit, 96 * KMH_TO_MS)
+
+    memory = Memory()
+    accepted = memory.update(94.0, "km/h", 0.99, now=100.0, reference=120 * KMH_TO_MS)
+    self.assertFalse(accepted, "26 km/h apart is too far even above 100")
+
+    memory = Memory()
+    accepted = memory.update(124.0, "km/h", 0.99, now=100.0, reference=100 * KMH_TO_MS)
+    self.assertFalse(accepted, "24 km/h apart is too far with a 100 limit in the map")
+
+  def test_at_100_the_narrow_window_still_applies(self):
+    memory = Memory()
+    accepted = memory.update(121.0, "km/h", 0.99, now=100.0, reference=100 * KMH_TO_MS)
+    self.assertFalse(accepted, "at exactly 100 km/h the 20 km/h window is still the one used")
+
+    memory = Memory()
+    accepted = memory.update(119.0, "km/h", 0.99, now=100.0, reference=100 * KMH_TO_MS)
+    self.assertTrue(accepted)
+
+  def test_the_wider_window_only_starts_above_100(self):
+    self.assertGreater(PLAUSIBLE_JUMP_HIGH, PLAUSIBLE_JUMP)
+    self.assertGreater(PLAUSIBLE_JUMP_HIGH_ABOVE_EPS, 0.0)
+    self.assertAlmostEqual(PLAUSIBLE_JUMP_HIGH_ABOVE_KPH, 100.0)
+
+  def test_a_float32_hundred_stays_on_the_narrow_window(self):
+    # the limits arrive as float32, and float32(100/3.6) is a hair above 100/3.6
+    memory = Memory()
+    reference = np.float32(PLAUSIBLE_JUMP_HIGH_ABOVE_KPH / 3.6)
+    self.assertGreater(float(reference), PLAUSIBLE_JUMP_HIGH_ABOVE_KPH / 3.6)
+
+    accepted = memory.update(124.0, "km/h", 0.99, now=100.0, reference=float(reference))
+    self.assertFalse(accepted)
 
   def test_an_unsure_reading_is_never_taken_at_once(self):
     memory = Memory()

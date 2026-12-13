@@ -45,6 +45,9 @@ CONFIRM_FRAMES = 2  # a number becomes the reading when read in this many sample
 CONFIRM_SECONDS = 3.2  # ... within this window, i.e. in two consecutive samples
 SINGLE_CONFIRM_CONFIDENCE = 0.95  # a reading this sure is taken at once, if it fits what the car already knows
 PLAUSIBLE_JUMP = 20 / 3.6  # m/s a single reading may differ from the map or the dashboard limit
+PLAUSIBLE_JUMP_HIGH = 25 / 3.6  # ... and above the limit below, where limits sit closer together
+PLAUSIBLE_JUMP_HIGH_ABOVE_KPH = 100.0  # km/h, map or dashboard limit above which the wider window applies
+PLAUSIBLE_JUMP_HIGH_ABOVE_EPS = 0.01  # km/h: the limits arrive as float32, so 100 must not tip over by rounding
 REFERENCE_MAX_AGE = 3.0  # s a map or dashboard limit may be old before it stops being a yardstick
 HOLD_SECONDS = 120.0  # a confirmed number is dropped when nothing confirmed it for this long
 LOG_INTERVAL = 10.0  # s between two "reading changed" log lines
@@ -107,7 +110,9 @@ class Memory:
 
     # a single reading is only taken when there is something to check it against: without a map or dashboard limit
     # the frame has to be seen twice like any other
-    plausible = reference >= MIN_LIMIT and abs(speed - reference) <= PLAUSIBLE_JUMP
+    wide = reference * 3.6 > PLAUSIBLE_JUMP_HIGH_ABOVE_KPH + PLAUSIBLE_JUMP_HIGH_ABOVE_EPS
+    window = PLAUSIBLE_JUMP_HIGH if wide else PLAUSIBLE_JUMP
+    plausible = reference >= MIN_LIMIT and abs(speed - reference) <= window
     if confidence >= SINGLE_CONFIRM_CONFIDENCE and plausible:
       self.limit = speed
       self.confirmed_at = now
