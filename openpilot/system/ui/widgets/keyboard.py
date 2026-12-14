@@ -127,6 +127,11 @@ class Keyboard(Widget):
   def set_callback(self, callback: Callable[[DialogResult], None] | None):
     self._callback = callback
 
+  def set_layout(self, layout: Literal["lowercase", "uppercase", "numbers", "specials"]) -> None:
+    """Start a dialog on a specific layout, e.g. "numbers" for a value that is a number."""
+    if layout in KEYBOARD_LAYOUTS:
+      self._layout_name = layout
+
   def _eye_button_callback(self):
     self._password_mode = not self._password_mode
 

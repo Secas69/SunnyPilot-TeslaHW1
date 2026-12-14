@@ -362,9 +362,15 @@ class ShouldRunTest(unittest.TestCase):
       self.assertEqual(rt.should_run(1, False), (True, ""))
       self.assertEqual(rt.should_run(6, False), (True, ""))
 
-      params.data["DashcamUploadDailyGB"] = 0
+      params.data["DashcamUploadDailyGB"] = 1
+      rt.usage.bytes = 1_000_000_000
       rt.reload_settings()
       self.assertEqual(rt.should_run(1, False), (False, "budget"))
+
+      # 0 means "no daily limit", so the same usage does not stop anything
+      params.data["DashcamUploadDailyGB"] = 0
+      rt.reload_settings()
+      self.assertEqual(rt.should_run(1, False), (True, ""))
 
 
 class ParamRegistryTest(unittest.TestCase):
@@ -759,6 +765,45 @@ class QuietPauseTest(unittest.TestCase):
       rt.tick(4, False)   # cellular: paused probes must not touch the network
       self.assertTrue(rt.paused)
       self.assertEqual(len(session.calls), 0)
+
+
+
+class UnlimitedBudgetTest(unittest.TestCase):
+  def test_zero_budget_means_no_limit(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      make_segment(tmp, files={"rlog.zst": 32, "fcamera.hevc": 32})
+      params = base_params(DashcamUploadDailyGB=0)
+      session = FakeSession([FakeResponse(200, payload=[{"url": "https://api.konik.ai/a"},
+                                                       {"url": "https://api.konik.ai/b"}]),
+                             FakeResponse(200), FakeResponse(200)])
+      rt = make_runtime(tmp, params, session)
+      rt._apply_profile(fresh_profile())
+      rt.usage.bytes = 10 ** 12   # far beyond any budget
+
+      self.assertIsNone(rt._budget_left())
+      self.assertEqual(rt.should_run(1, False), (True, ""))
+
+      with mock.patch.object(runtime, "setxattr"):
+        rt.tick(1, False)
+
+      self.assertEqual(rt.uploaded, 2)
+      state = params.data[runtime.STATE_PARAM]
+      self.assertEqual(state["budget_bytes"], 0)
+
+  def test_zero_rate_means_no_throttle(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      make_segment(tmp, files={"rlog.zst": 4096})
+      params = base_params(DashcamUploadRateMBps=0)
+      clock = FakeClock()
+      session = FakeSession([FakeResponse(200, payload=[{"url": "https://api.konik.ai/a"}]), FakeResponse(200)])
+      rt = make_runtime(tmp, params, session, clock=clock)
+      rt._apply_profile(fresh_profile())
+
+      with mock.patch.object(runtime, "setxattr"):
+        rt.tick(1, False)
+
+      self.assertEqual(rt.uploaded, 1)
+      self.assertEqual(clock.slept, 0.0)
 
 
 if __name__ == "__main__":

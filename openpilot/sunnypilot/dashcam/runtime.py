@@ -314,7 +314,17 @@ class DashcamRuntime:
       self.usage._roll(self._now())
 
   def _budget_bytes(self) -> int:
-    return max(0, int(self.daily_gb * 1_000_000_000))
+    """Daily budget in bytes; 0 means "no daily limit" (DashcamUploadDailyGB = 0)."""
+    if self.daily_gb <= 0:
+      return 0
+    return int(self.daily_gb * 1_000_000_000)
+
+  def _budget_left(self) -> int | None:
+    """Bytes left today, or None when the user did not set a limit."""
+    budget = self._budget_bytes()
+    if budget <= 0:
+      return None
+    return self.usage.remaining(budget, self._now())
 
   def _link_ok(self, network_type: int, metered: bool) -> bool:
     if network_type == NETWORK_NONE:
@@ -341,7 +351,8 @@ class DashcamRuntime:
       return False, "offline"
     if not self._link_ok(network_type, metered):
       return False, "metered"
-    if self.usage.remaining(self._budget_bytes(), self._now()) <= 0:
+    budget_left = self._budget_left()
+    if budget_left is not None and budget_left <= 0:
       return False, "budget"
     if self.paused:
       return False, self.pause_reason
@@ -809,7 +820,8 @@ class DashcamRuntime:
         if self.paused:
           break
         # the budget is a hard limit: never start another file once it is used up
-        if self.usage.remaining(self._budget_bytes(), self._now()) <= 0:
+        budget_left = self._budget_left()
+        if budget_left is not None and budget_left <= 0:
           cloudlog.info("dashcam daily budget reached")
           return total
         if not self._link_allows_upload():

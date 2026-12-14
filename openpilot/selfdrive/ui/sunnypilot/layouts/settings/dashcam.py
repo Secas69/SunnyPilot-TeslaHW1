@@ -11,14 +11,20 @@ from enum import IntEnum
 import pyray as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.sunnypilot.widgets.input_dialog import InputDialogSP
 from openpilot.system.ui.sunnypilot.widgets.list_view import (LineSeparatorSP, multiple_button_item_sp, option_item_sp,
                                                               simple_button_item_sp, toggle_item_sp)
-from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets import DialogResult, Widget
 from openpilot.system.ui.widgets.network import NavButton
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.sunnypilot.dashcam.backend import backend_name
+from openpilot.sunnypilot.dashcam.selection import parse_limit_value
 
 DEFAULT_INCLUDE = {"logs": True, "fcamera": True, "ecamera": True, "dcamera": True, "qcamera": False}
+
+# upper bounds for the typed limits; 0 always means "no limit"
+DAILY_GB_MAX = 9999
+RATE_MBPS_MAX = 999
 
 SCOPE_TITLES = [lambda: tr("Last Route Only"), lambda: tr("Backlog"), lambda: tr("Preserve Only")]
 SCOPE_DESCRIPTIONS = [
@@ -106,12 +112,24 @@ def _as_int(value) -> int:
     return 0
 
 
+def _limit_text(param: str, unit: str) -> str:
+  value = _as_int(ui_state.params.get(param, return_default=True))
+  if value <= 0:
+    return tr("Off")
+  return f"{value} {unit}"
+
+
 def _status_text() -> str:
   state = _param_dict("DashcamUploadState")
   uploaded = _as_int(state.get("uploaded"))
   pending = _as_int(state.get("pending"))
   today_gb = _as_int(state.get("today_bytes")) / 1e9
-  text = tr("{} uploaded · {} pending · {} GB today").format(uploaded, pending, f"{today_gb:.1f}")
+  budget_gb = _as_int(ui_state.params.get("DashcamUploadDailyGB", return_default=True))
+  if budget_gb > 0:
+    limit_text = tr("of {} GB").format(budget_gb)
+  else:
+    limit_text = tr("no daily limit")
+  text = tr("{} uploaded · {} pending · {} GB today {}").format(uploaded, pending, f"{today_gb:.1f}", limit_text)
 
   last_error = state.get("last_error")
   if isinstance(last_error, str) and last_error:
@@ -282,22 +300,18 @@ class DashcamLimitsLayout(Widget):
     self._back_button = NavButton(tr("Back"))
     self._back_button.set_click_callback(back_btn_callback)
 
-    self._daily_budget = option_item_sp(
-      title=lambda: tr("Daily Budget"),
-      param="DashcamUploadDailyGB",
-      min_value=1,
-      max_value=50,
-      description=lambda: tr("Maximum amount of data uploaded per day. Once reached, uploads pause until the next day."),
-      label_callback=lambda value: "{} {}".format(value, tr("GB")),
+    self._daily_budget = simple_button_item_sp(
+      button_text=lambda: tr("Daily Budget: {}").format(_limit_text("DashcamUploadDailyGB", "GB")),
+      button_width=720,
+      callback=lambda: self._edit_limit("DashcamUploadDailyGB", DAILY_GB_MAX, tr("Daily Budget"),
+                                        tr("0 = no limit. Uploads pause until the next day once the budget is used up.")),
     )
 
-    self._rate_limit = option_item_sp(
-      title=lambda: tr("Upload Rate"),
-      param="DashcamUploadRateMBps",
-      min_value=1,
-      max_value=20,
-      description=lambda: tr("Maximum upload speed. A lower value leaves bandwidth for the normal uploader."),
-      label_callback=lambda value: "{} {}".format(value, tr("MB/s")),
+    self._rate_limit = simple_button_item_sp(
+      button_text=lambda: tr("Upload Rate: {}").format(_limit_text("DashcamUploadRateMBps", "MB/s")),
+      button_width=720,
+      callback=lambda: self._edit_limit("DashcamUploadRateMBps", RATE_MBPS_MAX, tr("Upload Rate"),
+                                        tr("0 = no limit. A lower value leaves bandwidth for the normal uploader.")),
     )
 
     self._expiry = option_item_sp(
@@ -310,6 +324,18 @@ class DashcamLimitsLayout(Widget):
     )
 
     self._scroller = Scroller([self._daily_budget, self._rate_limit, self._expiry], line_separator=True, spacing=0)
+
+  @staticmethod
+  def _edit_limit(param: str, maximum: int, title: str, hint: str):
+    current = _as_int(ui_state.params.get(param, return_default=True))
+
+    def on_confirm(result: DialogResult, text: str):
+      value = parse_limit_value(text, maximum)
+      if value is None or result != DialogResult.CONFIRM:
+        return
+      ui_state.params.put(param, value)
+
+    InputDialogSP(title, hint, current_text=str(current), callback=on_confirm, layout="numbers").show()
 
   def _render(self, rect: rl.Rectangle):
     self._back_button.set_position(self._rect.x, self._rect.y + 20)

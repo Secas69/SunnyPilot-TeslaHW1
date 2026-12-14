@@ -143,6 +143,54 @@ def select_segments(segments: list[Segment], scope: int) -> list[Segment]:
   return list(segments)
 
 
+# a typed value that means "no limit"
+LIMIT_OFF_WORDS = frozenset({"", "0", "off", "aus", "none", "no", "unlimited", "unbegrenzt"})
+# unit suffixes a user may type after the number
+LIMIT_SUFFIXES = ("gb", "gib", "mb/s", "mbps", "mb", "mbit/s", "d", "days", "tage", "t")
+
+
+def parse_limit_value(text, maximum: int) -> int | None:
+  """Parse what the user typed into a limit parameter.
+
+  `0` (and an empty field, "off", "aus", "none", ...) means "no limit". Anything else has to be a
+  whole number and is clamped to `0..maximum`, so a typo cannot store something absurd. Text that is
+  no usable number returns None and the caller keeps the current value: a negative value or something
+  like "0.5" must never silently turn the limit off.
+  """
+  if text is None:
+    # an empty field confirmed by the user means "no limit"
+    return 0
+
+  try:
+    if isinstance(text, (bytes, bytearray)):
+      text = bytes(text).decode("utf-8", "replace")
+    value = str(text).strip().lower()
+  except (TypeError, ValueError):
+    return None
+
+  if value in LIMIT_OFF_WORDS:
+    return 0
+
+  for suffix in LIMIT_SUFFIXES:
+    if value.endswith(suffix):
+      value = value[:-len(suffix)].strip()
+      break
+
+  if "." in value or "," in value:
+    # These fields are whole numbers. "1.000" / "1,000" / "8,5" are ambiguous (thousands or decimal
+    # separator depending on the user's locale), and a wrong guess would either store 1 instead of
+    # 1000 or turn a 0.5 GB limit into 500 GB. Refusing keeps the current value instead.
+    return None
+
+  try:
+    number = int(value)
+  except (TypeError, ValueError):
+    return None
+  if number < 0:
+    return None
+  return min(int(maximum), number)
+
+
 def include_from_param(raw) -> dict[str, bool]:
   result = dict(DEFAULT_INCLUDE)
   if raw is None:

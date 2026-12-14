@@ -15,7 +15,8 @@ from openpilot.system.ui.widgets.keyboard import Keyboard
 class InputDialogSP:
   def __init__(self, title: str, sub_title: str | None = None, current_text: str = "", param: str | None = None,
                callback: Callable[[DialogResult, str], None] | None = None,
-               min_text_size: int = 0, password_mode: bool = False):
+               min_text_size: int = 0, password_mode: bool = False,
+               layout: str | None = None):
     self.callback = callback
     self.current_text = current_text
     self.keyboard = Keyboard(max_text_size=255, min_text_size=min_text_size, password_mode=password_mode)
@@ -23,9 +24,13 @@ class InputDialogSP:
     self._params = Params()
     self.sub_title = sub_title
     self.title = title
+    self.layout = layout
 
   def show(self):
     self.keyboard.reset(min_text_size=self.keyboard._min_text_size)
+    if self.layout:
+      # reset() puts the keyboard back to letters, so the layout has to be applied afterwards
+      self.keyboard.set_layout(self.layout)
     if self.sub_title:
       self.keyboard.set_title(self.title, self.sub_title)
     else:

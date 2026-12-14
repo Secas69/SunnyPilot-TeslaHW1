@@ -288,5 +288,49 @@ class IncludeDictTest(unittest.TestCase):
     self.assertFalse(include["qcamera"])
 
 
+
+class ParseLimitValueTest(unittest.TestCase):
+  def test_plain_numbers(self):
+    self.assertEqual(sel.parse_limit_value("5", 9999), 5)
+    self.assertEqual(sel.parse_limit_value(" 12 ", 9999), 12)
+    self.assertEqual(sel.parse_limit_value("8", 999), 8)
+
+  def test_off_means_no_limit(self):
+    for text in ("0", "", "  ", "off", "Off", "AUS", "none", "unlimited", None, 0):
+      self.assertEqual(sel.parse_limit_value(text, 9999), 0, text)
+
+  def test_unit_suffixes(self):
+    self.assertEqual(sel.parse_limit_value("12 GB", 9999), 12)
+    self.assertEqual(sel.parse_limit_value("12gb", 9999), 12)
+    self.assertEqual(sel.parse_limit_value("8 MB/s", 999), 8)
+    self.assertEqual(sel.parse_limit_value("8mbps", 999), 8)
+
+  def test_clamped(self):
+    self.assertEqual(sel.parse_limit_value("100000", 9999), 9999)
+    self.assertEqual(sel.parse_limit_value("8", 20), 8)
+    self.assertEqual(sel.parse_limit_value("50", 20), 20)
+
+  def test_garbage_is_rejected(self):
+    for text in ("abc", "1.2.3", "--5", "5x5", "inf", "-inf", "nan", "1e999"):
+      self.assertIsNone(sel.parse_limit_value(text, 9999), text)
+
+  def test_negative_and_ambiguous_values_are_rejected(self):
+    # these fields are whole numbers: "-5", "0.5" or "8,5" must never silently become 0 (= no limit)
+    # or 85; the current value is kept instead
+    for text in ("-5", "-1", "0.5", "0,5", ".5", "8,5", "8.5", "1.000", "1,000", "8,500", "0,500",
+                 0.5, -3, float("inf"), float("nan")):
+      self.assertIsNone(sel.parse_limit_value(text, 9999), text)
+
+  def test_bytes_input(self):
+    self.assertEqual(sel.parse_limit_value(b"8", 999), 8)
+    self.assertEqual(sel.parse_limit_value(b"off", 999), 0)
+    self.assertIsNone(sel.parse_limit_value(b"1.000", 999))
+
+  def test_numeric_input(self):
+    self.assertEqual(sel.parse_limit_value(7, 9999), 7)
+    # a bool is not a number we accept; None keeps the current value
+    self.assertIsNone(sel.parse_limit_value(True, 9999))
+
+
 if __name__ == "__main__":
   unittest.main()
