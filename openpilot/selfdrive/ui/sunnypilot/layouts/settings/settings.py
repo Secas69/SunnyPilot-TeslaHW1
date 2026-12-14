@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.layouts.settings import settings as OP
 from openpilot.selfdrive.ui.layouts.settings.firehose import FirehoseLayout
 from openpilot.selfdrive.ui.layouts.settings.toggles import TogglesLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.cruise import CruiseLayout
+from openpilot.selfdrive.ui.sunnypilot.layouts.settings.dashcam import DashcamLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.developer import DeveloperLayoutSP
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.device import DeviceLayoutSP
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import DisplayLayout
@@ -53,8 +54,16 @@ OP.PanelType = IntEnum(  # type: ignore[assignment] # ty: ignore[invalid-assignm
     "TRIPS",
     "VEHICLE",
     "SPEED_LIMIT_CONTROLLER",
+    "DASHCAM",
   ],
   start=0,
+)
+
+# (param, panel, fallback panel): the panel only exists while the param is true; turning it off
+# rebuilds the sidebar and moves the user back to the fallback panel.
+PANEL_GATES = (
+  ("SLCEnabled", OP.PanelType.SPEED_LIMIT_CONTROLLER, OP.PanelType.CRUISE),
+  ("DashcamUpload", OP.PanelType.DASHCAM, OP.PanelType.DEVICE),
 )
 
 
@@ -103,7 +112,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
   def __init__(self):
     OP.SettingsLayout.__init__(self)
     self._nav_items: list[Widget] = []
-    self._slc_enabled: bool | None = None
+    self._panel_enabled: dict[str, bool] = {}
     self._sidebar_dirty = False
 
     # Create sidebar scroller
@@ -123,6 +132,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
       OP.PanelType.STEERING: PanelInfo(tr_noop("Steering"), SteeringLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_lateral.png"),
       OP.PanelType.CRUISE: PanelInfo(tr_noop("Cruise"), CruiseLayout(), icon="icons/speed_limit.png"),
       OP.PanelType.SPEED_LIMIT_CONTROLLER: PanelInfo(tr_noop("Speed Limit Control"), SpeedLimitControllerLayout(), icon="icons/speed_limit.png"),
+      OP.PanelType.DASHCAM: PanelInfo(tr_noop("Dashcam"), DashcamLayout(), icon="icons/wifi_uploading.png"),
       OP.PanelType.VISUALS: PanelInfo(tr_noop("Visuals"), VisualsLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_visuals.png"),
       OP.PanelType.DISPLAY: PanelInfo(tr_noop("Display"), DisplayLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_display.png"),
       OP.PanelType.OSM: PanelInfo(tr_noop("OSM"), OSMLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_map.png"),
@@ -188,6 +198,9 @@ class SettingsLayoutSP(OP.SettingsLayout):
     # the FrogPilot speed limit controller panel only exists while its master switch is on
     if panel_type == OP.PanelType.SPEED_LIMIT_CONTROLLER:
       return ui_state.params.get_bool("SLCEnabled")
+    # the dashcam panel only exists while its master switch is on
+    if panel_type == OP.PanelType.DASHCAM:
+      return ui_state.params.get_bool("DashcamUpload")
     return True
 
   def _rebuild_sidebar(self, rect: rl.Rectangle) -> None:
@@ -207,12 +220,13 @@ class SettingsLayoutSP(OP.SettingsLayout):
   def _update_state(self):
     super()._update_state()
 
-    slc_enabled = ui_state.params.get_bool("SLCEnabled")
-    if slc_enabled != self._slc_enabled:
-      self._slc_enabled = slc_enabled
-      self._sidebar_dirty = True
-      if not slc_enabled and self._current_panel == OP.PanelType.SPEED_LIMIT_CONTROLLER:
-        self.set_current_panel(OP.PanelType.CRUISE)
+    for param, panel_type, fallback_panel_type in PANEL_GATES:
+      enabled = ui_state.params.get_bool(param)
+      if enabled != self._panel_enabled.get(param):
+        self._panel_enabled[param] = enabled
+        self._sidebar_dirty = True
+        if not enabled and self._current_panel == panel_type:
+          self.set_current_panel(fallback_panel_type)
 
   def _handle_mouse_release(self, mouse_pos: MousePos) -> None:
     # Check close button

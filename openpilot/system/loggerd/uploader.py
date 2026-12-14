@@ -11,7 +11,7 @@ from collections.abc import Iterator
 
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
-from openpilot.common.api import Api
+from openpilot.common.api import Api, API_HOST
 from openpilot.common.utils import get_upload_stream
 from openpilot.common.params import Params
 from openpilot.common.realtime import set_core_affinity
@@ -137,14 +137,24 @@ class Uploader:
 
     return None
 
+  def _request_upload_url(self, key: str, use_query_auth: bool):
+    token = self.api.get_token()
+    if use_query_auth:
+      return requests.get(API_HOST + "/v1.4/" + self.dongle_id + "/upload_url/",
+                          params={"path": key, "access_token": token}, timeout=10)
+    return self.api.get("v1.4/" + self.dongle_id + "/upload_url/", timeout=10, path=key, access_token=token)
+
   def do_upload(self, key: str, fn: str):
-    url_resp = self.api.get("v1.4/" + self.dongle_id + "/upload_url/", timeout=10, path=key, access_token=self.api.get_token())
+    url_resp = self._request_upload_url(key, use_query_auth=False)
+    if url_resp.status_code == 401:
+      url_resp = self._request_upload_url(key, use_query_auth=True)
     if url_resp.status_code == 412:
       return url_resp
 
     url_resp_json = json.loads(url_resp.text)
     url = url_resp_json['url']
-    headers = url_resp_json['headers']
+    # a backend may answer without signed headers (e.g. api.konik.ai), do not fail on that
+    headers = url_resp_json.get('headers', {})
     cloudlog.debug("upload_url v1.4 %s %s", url, str(headers))
 
     if fake_upload:
@@ -185,7 +195,7 @@ class Uploader:
       except Exception as e:
         last_exc = (e, traceback.format_exc())
 
-      if stat is not None and stat.status_code in (200, 201, 401, 403, 412):
+      if stat is not None and stat.status_code in (200, 201, 403, 412):
         self.last_filename = fn
         dt = time.monotonic() - start_time
         if stat.status_code == 412:

@@ -1,0 +1,206 @@
+"""
+Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
+
+This file is part of sunnypilot and is licensed under the MIT License.
+See the LICENSE.md file in the root directory for more details.
+
+Pure selection helpers for the dashcam uploader.
+
+Everything here takes plain values and stdlib callables, so the module can be
+unit tested without the openpilot C extensions, a Params instance or a network
+session. The real filesystem functions are only used as injectable defaults.
+"""
+import json
+import os
+import re
+from dataclasses import dataclass
+from collections.abc import Callable
+
+# loggerd builds the route name as "%08x--%s" with a 5 byte hex id (openpilot/system/loggerd/logger.cc),
+# so the second part is 10 hex characters: 0000000d--41757d063e--9
+SEGMENT_RE = re.compile(r"^(?P<route>[0-9a-f]{8}--[0-9a-f]{10})--(?P<seg>\d+)$")
+PRESERVE_ATTR_NAME = "user.preserve"
+UPLOAD_ATTR_NAME = "user.upload"
+UPLOAD_ATTR_VALUE = b"1"
+
+# upload order inside one segment, cheapest/most valuable first
+FILE_ORDER = ("rlog.zst", "rlog.bz2", "fcamera.hevc", "ecamera.hevc", "dcamera.hevc", "qcamera.ts")
+
+DEFAULT_INCLUDE = {"logs": True, "fcamera": True, "ecamera": True, "dcamera": True, "qcamera": False}
+
+_FILE_INCLUDE_KEY = {
+  "rlog.zst": "logs",
+  "rlog.bz2": "logs",
+  "fcamera.hevc": "fcamera",
+  "ecamera.hevc": "ecamera",
+  "dcamera.hevc": "dcamera",
+  "qcamera.ts": "qcamera",
+}
+
+try:
+  _getxattr: Callable[[str, str], bytes] = os.getxattr
+except AttributeError:  # pragma: no cover - Windows has no extended attributes
+  def _getxattr(path: str, name: str) -> bytes:
+    raise OSError("extended attributes are not supported on this platform")
+
+
+@dataclass(frozen=True)
+class Segment:
+  name: str          # "0000000d--41757d063e--9"
+  route_id: str      # "0000000d--41757d063e"
+  index: int         # 9
+  path: str          # absolute directory
+  preserved: bool
+
+
+def route_sort_key(name: str) -> tuple[int, int] | None:
+  match = SEGMENT_RE.match(name)
+  if match is None:
+    return None
+  first, second = match.group("route").split("--", 1)
+  return int(first, 16), int(second, 16)
+
+
+def segment_sort_key(name: str) -> tuple[int, int, int] | None:
+  route_key = route_sort_key(name)
+  if route_key is None:
+    return None
+  match = SEGMENT_RE.match(name)
+  assert match is not None
+  return route_key[0], route_key[1], int(match.group("seg"))
+
+
+def list_segments(root: str, now: float | None = None, max_age_days: float | None = None,
+                  isdir: Callable[[str], bool] = os.path.isdir,
+                  listdir: Callable[[str], list[str]] = os.listdir,
+                  getctime: Callable[[str], float] = os.path.getctime) -> list[Segment]:
+  try:
+    names = listdir(root)
+  except OSError:
+    return []
+
+  segments: list[Segment] = []
+  for name in names:
+    match = SEGMENT_RE.match(name)
+    if match is None:
+      continue
+
+    path = os.path.join(root, name)
+    try:
+      if not isdir(path):
+        continue
+      entries = listdir(path)
+    except OSError:
+      continue
+
+    if any(entry.endswith(".lock") for entry in entries):
+      continue
+
+    if now is not None and max_age_days is not None:
+      try:
+        if getctime(path) < now - max_age_days * 86400:
+          continue
+      except OSError:
+        continue
+
+    try:
+      preserved = os.getxattr(path, PRESERVE_ATTR_NAME) == UPLOAD_ATTR_VALUE
+    except (OSError, AttributeError):
+      preserved = False
+
+    segments.append(Segment(
+      name=name,
+      route_id=match.group("route"),
+      index=int(match.group("seg")),
+      path=path,
+      preserved=preserved,
+    ))
+
+  segments.sort(key=lambda segment: segment_sort_key(segment.name), reverse=True)
+  return segments
+
+
+def group_by_route(segments: list[Segment]) -> list[tuple[str, list[Segment]]]:
+  groups: list[tuple[str, list[Segment]]] = []
+  index: dict[str, int] = {}
+  for segment in segments:
+    if segment.route_id in index:
+      groups[index[segment.route_id]][1].append(segment)
+    else:
+      index[segment.route_id] = len(groups)
+      groups.append((segment.route_id, [segment]))
+  return groups
+
+
+def select_segments(segments: list[Segment], scope: int) -> list[Segment]:
+  if not segments:
+    return []
+  if scope == 0:
+    newest_route = segments[0].route_id
+    return [segment for segment in segments if segment.route_id == newest_route]
+  if scope == 2:
+    return [segment for segment in segments if segment.preserved]
+  return list(segments)
+
+
+def include_from_param(raw) -> dict[str, bool]:
+  result = dict(DEFAULT_INCLUDE)
+  if raw is None:
+    return result
+  if isinstance(raw, (bytes, bytearray, str)):
+    try:
+      data = json.loads(raw)
+    except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+      return result
+  else:
+    # Params hands a JSON key back as a dict already
+    data = raw
+  if not isinstance(data, dict):
+    return result
+
+  for key, default in DEFAULT_INCLUDE.items():
+    if key in data:
+      value = data[key]
+      result[key] = value if isinstance(value, bool) else default
+  return result
+
+
+def effective_include(include: dict[str, bool], record_front: bool) -> dict[str, bool]:
+  result = dict(include)
+  if not record_front:
+    result["dcamera"] = False
+  return result
+
+
+def wanted_filenames(include: dict[str, bool]) -> tuple[str, ...]:
+  names = []
+  for filename in FILE_ORDER:
+    if include.get(_FILE_INCLUDE_KEY[filename], False):
+      names.append(filename)
+  return tuple(names)
+
+
+def segment_file_candidates(segment: Segment, include: dict[str, bool],
+                            listdir: Callable[[str], list[str]] = os.listdir,
+                            getxattr: Callable[[str, str], bytes] = _getxattr) -> list[str]:
+  try:
+    entries = set(listdir(segment.path))
+  except OSError:
+    return []
+
+  candidates: list[str] = []
+  for filename in wanted_filenames(include):
+    if filename not in entries:
+      continue
+    path = os.path.join(segment.path, filename)
+    try:
+      if getxattr(path, UPLOAD_ATTR_NAME) == UPLOAD_ATTR_VALUE:
+        continue
+    except OSError:
+      pass
+    candidates.append(path)
+  return candidates
+
+
+def count_pending(segments: list[Segment], include: dict[str, bool], **io) -> int:
+  return sum(len(segment_file_candidates(segment, include, **io)) for segment in segments)

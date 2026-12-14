@@ -11,7 +11,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets.list_view import option_item_sp, multiple_button_item_sp, button_item_sp, \
-  dual_button_item_sp, Spacer
+  dual_button_item_sp, Spacer, toggle_item_sp
 from openpilot.system.ui.widgets import DialogResult
 from openpilot.system.ui.widgets.button import ButtonStyle
 from openpilot.system.ui.widgets.confirm_dialog import alert_dialog, ConfirmDialog
@@ -94,6 +94,13 @@ class DeviceLayoutSP(DeviceLayout):
     )
     self._reg_and_training.action_item.right_button.set_button_style(ButtonStyle.NORMAL)
 
+    self._dashcam_upload_toggle = toggle_item_sp(
+      title=lambda: tr("Dashcam"),
+      description=lambda: tr("Uploads the full camera and log files of each drive to your cloud account. "
+                            + "Only while parked unless Onroad Uploads is on."),
+      param="DashcamUpload",
+    )
+
     self._onroad_uploads_and_reset_settings = dual_button_item_sp(
       left_text=lambda: tr("Onroad Uploads"),
       left_callback=lambda: ui_state.params.put_bool("OnroadUploads", not ui_state.params.get_bool("OnroadUploads")),
@@ -125,6 +132,8 @@ class DeviceLayoutSP(DeviceLayout):
       LineSeparator(height=10),
       self._quiet_mode_and_dcam,
       self._reg_and_training,
+      LineSeparator(),
+      self._dashcam_upload_toggle,
       self._onroad_uploads_and_reset_settings,
       Spacer(10),
       LineSeparator(height=10),
@@ -135,6 +144,11 @@ class DeviceLayoutSP(DeviceLayout):
 
   def _offroad_transition(self):
     self._power_buttons.action_item.right_button.set_visible(ui_state.is_offroad())
+
+  def show_event(self):
+    super().show_event()
+    # the master switch also lives in the Dashcam panel, so re-read it when this page opens
+    self._dashcam_upload_toggle.action_item.set_state(ui_state.params.get_bool("DashcamUpload"))
 
   @staticmethod
   def wake_mode_description() -> str:

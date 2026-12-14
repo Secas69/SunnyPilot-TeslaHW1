@@ -110,6 +110,16 @@ def uploader_ready(started: bool, params: Params, CP: car.CarParams) -> bool:
 
   return always_run(started, params, CP)
 
+def dashcam_upload_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # the master switch decides whether the process exists at all: no thread, no network while it is off
+  if not params.get_bool("DashcamUpload"):
+    return False
+  # like uploader_ready: with Onroad Uploads off the daemon may only work while parked
+  if not params.get_bool("OnroadUploads"):
+    return only_offroad(started, params, CP)
+
+  return always_run(started, params, CP)
+
 def or_(*fns):
   return lambda *args: operator.or_(*(fn(*args) for fn in fns))
 
@@ -168,6 +178,8 @@ procs = [
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", only_offroad, enabled=not PC),
   PythonProcess("uploader", "openpilot.system.loggerd.uploader", uploader_ready),
+  PythonProcess("dashcam_uploader", "openpilot.sunnypilot.dashcam.runtime", dashcam_upload_enabled,
+                enabled=not PC, restart_if_crash=True),
   PythonProcess("statsd", "openpilot.sunnypilot.system.statsd", always_run),
 
   # debug procs
