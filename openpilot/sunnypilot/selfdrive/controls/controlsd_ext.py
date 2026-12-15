@@ -15,6 +15,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.livedelay.helpers import get_lat_delay
 from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
+from openpilot.sunnypilot.selfdrive.controls.lib.angle_engagement import ANGLE_STEER_TX_HZ, LateralEngagementGate, SteeringBlockMonitor
 from openpilot.sunnypilot.selfdrive.controls.lib.blinker_pause_lateral import BlinkerPauseLateral
 from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 
@@ -26,12 +27,16 @@ class ControlsExt(ModelStateBase):
     self.params = params
     self._param_update_time: float = 0.0
     self.blinker_pause_lateral = BlinkerPauseLateral()
+    self.lateral_engage_gate = LateralEngagementGate()
+    self.steer_tx_hz = ANGLE_STEER_TX_HZ.get(CP.brand)
+    self.angle_steering = (CP.steerControlType == structs.CarParams.SteerControlType.angle) and (self.steer_tx_hz is not None)
+    self.steering_block_monitor = SteeringBlockMonitor(self.steer_tx_hz or 50.0)
 
     cloudlog.info("controlsd_ext is waiting for CarParamsSP")
     self.CP_SP = messaging.log_from_bytes(params.get("CarParamsSP", block=True), custom.CarParamsSP)
     cloudlog.info("controlsd_ext got CarParamsSP")
 
-    self.sm_services_ext = ['radarState', 'selfdriveStateSP']
+    self.sm_services_ext = ['radarState', 'selfdriveStateSP', 'pandaStates']
     self.pm_services_ext = ['carControlSP']
 
   def initialize_lateral_control(self, lac, CI, dt):
@@ -66,6 +71,26 @@ class ControlsExt(ModelStateBase):
 
     # MADS not available, use stock state to engage
     return bool(sm['selfdriveState'].active)
+
+  def update_lateral_active(self, sm: messaging.SubMaster, lat_active_requested: bool, now: float) -> tuple[bool, bool]:
+    mads_available = bool(sm['selfdriveStateSP'].mads.available)
+
+    try:
+      panda_states = list(sm['pandaStates'])
+    except (KeyError, TypeError):
+      panda_states = []
+
+    lat_control_active = self.lateral_engage_gate.update(bool(lat_active_requested), panda_states, mads_available, now)
+
+    resync_active = False
+    if self.angle_steering:
+      try:
+        panda_updated = bool(sm.updated['pandaStates'])
+      except (KeyError, TypeError, AttributeError):
+        panda_updated = False
+      resync_active = self.steering_block_monitor.update(panda_states, lat_control_active, mads_available, panda_updated, now)
+
+    return lat_control_active, resync_active
 
   @staticmethod
   def get_lead_data(_lead, src: log.RadarState.LeadData) -> None:
