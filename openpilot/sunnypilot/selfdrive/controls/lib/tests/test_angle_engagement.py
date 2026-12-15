@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 from opendbc.car import structs
 from openpilot.common.test import OpenpilotTestCase
+from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
 from openpilot.sunnypilot.selfdrive.controls.lib.angle_engagement import (
+  ANGLE_STEER_TX_HZ,
   LateralEngagementGate,
   SteeringBlockMonitor,
 )
@@ -24,6 +26,29 @@ def make_panda(controls_allowed=True, controls_allowed_lateral=True, blocked=0, 
     safetyTxBlocked=blocked,
     safetyModel=safety_model,
   )
+
+
+class FakeSubMaster(dict):
+  def __init__(self, panda_states=None, mads_available=False, panda_updated=False,
+               include_panda_states=True, include_updated=True):
+    data = {
+      'selfdriveStateSP': SimpleNamespace(mads=SimpleNamespace(available=mads_available)),
+    }
+    if include_panda_states:
+      data['pandaStates'] = [] if panda_states is None else panda_states
+    super().__init__(data)
+    self.updated = {}
+    if include_updated:
+      self.updated['pandaStates'] = panda_updated
+
+
+def make_controls_ext(angle_steering=True, steer_tx_hz=ANGLE_STEER_TX_HZ['tesla']):
+  ext = object.__new__(ControlsExt)
+  ext.lateral_engage_gate = LateralEngagementGate()
+  ext.steer_tx_hz = steer_tx_hz if angle_steering else None
+  ext.angle_steering = angle_steering
+  ext.steering_block_monitor = SteeringBlockMonitor(steer_tx_hz)
+  return ext
 
 
 class TestLateralEngagementGate(OpenpilotTestCase):
@@ -143,6 +168,31 @@ class TestLateralEngagementGate(OpenpilotTestCase):
 
 
 class TestSteeringBlockMonitor(OpenpilotTestCase):
+
+  def test_angle_steer_tx_hz_brand_matrix_and_thresholds(self):
+    expected_hz = {
+      'tesla': 50.0,
+      'byd': 50.0,
+      'toyota': 50.0,
+      'nissan': 100.0,
+      'psa': 20.0,
+    }
+    assert ANGLE_STEER_TX_HZ == expected_hz
+    assert 'ford' not in ANGLE_STEER_TX_HZ
+
+    expected_thresholds = {
+      'tesla': (4, 8, 3),
+      'byd': (4, 8, 3),
+      'toyota': (4, 8, 3),
+      'nissan': (8, 15, 2),
+      'psa': (2, 4, 6),
+    }
+    for brand, hz in expected_hz.items():
+      monitor = SteeringBlockMonitor(hz)
+      threshold, immediate, hold = expected_thresholds[brand]
+      assert monitor.block_delta_threshold == threshold
+      assert monitor.block_delta_immediate == immediate
+      assert monitor.resync_hold_cycles == hold
 
   @staticmethod
   def init_monitor(monitor, pandas=None, mads_available=False, lat_active=True):
@@ -479,3 +529,87 @@ class TestSteeringBlockMonitor(OpenpilotTestCase):
     monitor.reset()
     assert monitor.resync_count == 0
     assert monitor.block_detected is False
+
+
+class TestControlsExtLateralActiveIntegration(OpenpilotTestCase):
+
+  def test_tesla_angle_gate_and_blocked_resync_lifecycle(self):
+    ext = make_controls_ext(angle_steering=True, steer_tx_hz=ANGLE_STEER_TX_HZ['tesla'])
+    with patch("openpilot.sunnypilot.selfdrive.controls.lib.angle_engagement.cloudlog"):
+      sm = FakeSubMaster([make_panda(controls_allowed=False, blocked=0)], mads_available=False, panda_updated=True)
+      self.assertEqual(ext.update_lateral_active(sm, True, 0.0), (False, False))
+
+      sm = FakeSubMaster([make_panda(controls_allowed=True, blocked=0)], mads_available=False, panda_updated=True)
+      self.assertEqual(ext.update_lateral_active(sm, True, 0.1), (True, False))
+
+      # 5 blocked steering frames per 100 ms pandaStates sample.
+      hold = ext.steering_block_monitor.resync_hold_cycles
+      blocked = 0
+      results = []
+      for i in range(hold + 2):
+        blocked += 5
+        sm = FakeSubMaster([make_panda(controls_allowed=True, blocked=blocked)],
+                           mads_available=False, panda_updated=True)
+        lat_control_active, resync_active = ext.update_lateral_active(sm, True, 0.2 + i * 0.1)
+        self.assertTrue(lat_control_active)
+        results.append(resync_active)
+
+    self.assertEqual(hold, 3)
+    self.assertEqual(results[:1], [False])
+    self.assertEqual(results[1:1 + hold], [True] * hold)
+    self.assertEqual(results[1 + hold:], [False] * (len(results) - 1 - hold))
+    self.assertEqual(ext.steering_block_monitor.resync_count, 1)
+
+  def test_mads_available_uses_controls_allowed_or_lateral(self):
+    with patch("openpilot.sunnypilot.selfdrive.controls.lib.angle_engagement.cloudlog"):
+      ext = make_controls_ext(angle_steering=True)
+      lateral_only = FakeSubMaster(
+        [make_panda(controls_allowed=False, controls_allowed_lateral=True)],
+        mads_available=True, panda_updated=True)
+      self.assertEqual(ext.update_lateral_active(lateral_only, True, 0.0), (True, False))
+
+      fully_blocked_ext = make_controls_ext(angle_steering=True)
+      fully_blocked = FakeSubMaster(
+        [make_panda(controls_allowed=False, controls_allowed_lateral=False)],
+        mads_available=True, panda_updated=True)
+      self.assertEqual(fully_blocked_ext.update_lateral_active(fully_blocked, True, 0.0), (False, False))
+
+      non_mads_ext = make_controls_ext(angle_steering=True)
+      non_mads = FakeSubMaster(
+        [make_panda(controls_allowed=False, controls_allowed_lateral=True)],
+        mads_available=False, panda_updated=True)
+      self.assertEqual(non_mads_ext.update_lateral_active(non_mads, True, 0.0), (False, False))
+
+  def test_non_angle_brand_gate_releases_but_never_resyncs(self):
+    ext = make_controls_ext(angle_steering=False)
+    with patch("openpilot.sunnypilot.selfdrive.controls.lib.angle_engagement.cloudlog"):
+      sm = FakeSubMaster([make_panda(controls_allowed=False, blocked=0)],
+                         mads_available=False, panda_updated=True)
+      self.assertEqual(ext.update_lateral_active(sm, True, 0.0), (False, False))
+
+      sm = FakeSubMaster([make_panda(controls_allowed=True, blocked=0)],
+                         mads_available=False, panda_updated=True)
+      self.assertEqual(ext.update_lateral_active(sm, True, 0.1), (True, False))
+
+      blocked = 0
+      for i in range(20):
+        blocked += 5
+        sm = FakeSubMaster([make_panda(controls_allowed=True, blocked=blocked)],
+                           mads_available=False, panda_updated=True)
+        self.assertEqual(ext.update_lateral_active(sm, True, 0.2 + i * 0.1), (True, False))
+
+    self.assertEqual(ext.steering_block_monitor.resync_count, 0)
+    self.assertFalse(ext.steering_block_monitor.block_detected)
+
+  def test_missing_panda_states_and_updated_fail_open(self):
+    ext = make_controls_ext(angle_steering=True)
+    with patch("openpilot.sunnypilot.selfdrive.controls.lib.angle_engagement.cloudlog"):
+      sm = FakeSubMaster(include_panda_states=False, include_updated=False, mads_available=False)
+      self.assertEqual(ext.update_lateral_active(sm, True, 0.0), (True, False))
+      self.assertEqual(ext.update_lateral_active(sm, False, 0.1), (False, False))
+
+      sm = FakeSubMaster(include_panda_states=False, include_updated=True,
+                         panda_updated=True, mads_available=False)
+      self.assertEqual(ext.update_lateral_active(sm, True, 0.2), (True, False))
+
+    self.assertEqual(ext.steering_block_monitor.resync_count, 0)

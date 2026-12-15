@@ -145,6 +145,87 @@ for the second sign.
 Not implemented yet: FrogPilot's **Speed Limit Filler**, which learns limits from the camera per road.
 This fork's mapd does not publish way ids, so it needs a different key (position based) - open decision.
 
+## Angle Steering Engagement
+
+This fork's angle-steering engagement safety work is split into phases. Panda safety C code is
+unchanged; safety remains the authority and the limits below are not loosened.
+
+### Phase 1: one-frame measured-angle anchor
+
+`apply_std_steer_angle_limits` and `apply_steer_angle_limits_vm` in `opendbc/car/lateral.py` now take
+`lat_active_prev`. On the rising edge of `latActive` the first active frame holds the measured steering
+angle as a one-frame anchor, then ramps normally. This is wired into the Tesla modern and Legacy
+HW1/HW2/HW3, BYD, Nissan, PSA and Toyota LTA/angle controllers. Ford uses the curvature path and is
+intentionally not affected.
+
+### Phase 2: engagement gate and blocked-steering resync
+
+- **LateralEngagementGate** in `openpilot/sunnypilot/selfdrive/controls/lib/angle_engagement.py`
+  defers the `latActive` rising edge until every non-silent/non-noOutput panda reports controls allowed
+  (`controlsAllowed`; with MADS available `controlsAllowed` or `controlsAllowedLateral`). Release is
+  latched for the engagement, and the gate fails open when `pandaStates` is missing or empty
+  (replay/sim). It logs `lateral_engage_gate` and `lateral_engage_gate_stuck`.
+- **SteeringBlockMonitor** watches `safetyTxBlocked` deltas from the 10 Hz `pandaStates` with per-brand
+  thresholds scaled to steering TX rate: Tesla/BYD/Toyota 50 Hz 4/8, hold 3 cycles; Nissan 100 Hz
+  8/15, hold 2; PSA 20 Hz 2/4, hold 6. A block is confirmed over 2 samples (or immediately at the
+  higher threshold). A short resync drops `CC.latActive` while LaC keeps running and re-anchors via the
+  Phase 1 measured-angle anchor. Cooldown is 100 cycles, max 3 resyncs per engagement, a 5 s clean
+  window re-arms the budget, and stale `pandaStates` (>1 s) clears `block_detected`. `block_detected`
+  forces `steer_limited_by_safety` for the existing saturation alert. Brand list `ANGLE_STEER_TX_HZ`:
+  tesla, byd, toyota, nissan, psa.
+
+### Safety limits per brand
+
+| Brand / car | Safety model | Vehicle model / constants | Max angle | TX rate | Notes |
+|-------------|--------------|---------------------------|-----------|---------|-------|
+| Tesla modern (Model Y) | `tesla` | VM Model Y: steer_ratio 12.0, wheelbase 2.89, slip -0.0005803744 | 360 deg | 50 Hz | Lateral accel/jerk limits 3.5886 m/s2 / m/s3 |
+| Tesla Legacy (Model S HW3) | `teslaLegacy` | VM Model S HW3: steer_ratio 15.0, wheelbase 2.96, slip -0.0005666493 | 360 deg | 50 Hz | HW1/HW2 EPAS RX 25 Hz |
+| BYD Atto 3 | `byd` | VM: wheelbase 2.72, steer_ratio 14.8, slip -0.0006166479 | 390 deg | 50 Hz | `MAX_ANGLE_RATE` 5 deg/20ms; `dashcamOnly` |
+| Nissan | `nissan` | - | 600 deg | 100 Hz | Rate up [5, 0.8, 0.15] / down [5, 3.5, 0.4] at 0/5/15 m/s; LKAS torque reduction when `steeringPressed` |
+| PSA | `psa` | - | 390 deg | 20 Hz | Rate up [2.5, 1.5, 0.2] / down [5, 2, 0.3] at 0/5/25 m/s; EPS status 2->3->4; `dashcamOnly` |
+| Toyota angle RAV4 TSS2 2023 LTA | `toyota` | - | 94.9461 deg | 50 Hz | Rate up [0.3, 0.15] / down [0.36, 0.26] at 5/25 m/s; `MAX_USER_TORQUE` 500 |
+
+### Tesla Legacy EPAS EAC_INHIBITED latch and Phase 2.3 diagnostics
+
+- In `opendbc/car/tesla/carstate.py`, EPAS `eacStatus` `EAC_INHIBITED` maps to `steerFaultTemporary`.
+  The controller gates `lat_active` with `hands_on_level < 3`; safety disengages on
+  `hands_on_level >= 3` or `EAC_INHIBITED` with error code 9.
+- Hardware latches the inhibit until a power cycle: the route `0000000f` incident persisted for more
+  than 20 min and into the next route, with only `type=0` inactive frames sent afterwards. In-band
+  recovery retry (`type=1` `ANGLE_CONTROL` at measured angle) is **not implemented** because it is not
+  bench-tested; the logs show evidence neither for nor against it.
+- Phase 2.3 diagnostics are Tesla-only cloudlog events `tesla_steer_fault_temporary_onset`,
+  `tesla_steer_fault_temporary_persistent` (>=5 s, `error=True`), `tesla_steer_fault_temporary_clear`
+  and `tesla_steer_fault_permanent_onset` in `openpilot/selfdrive/car/car_events.py`. No alert or
+  control behavior changed.
+- Bench procedure (not yet bench-tested): on a bench/off-road Tesla Legacy, capture 0x370 EPAS status
+  and 0x488 type/angle. First test inactive `type=0` at measured angle (baseline, does not recover),
+  then controlled `type=1` `ANGLE_CONTROL` at measured angle. Pass means `EAC_INHIBITED` returns to
+  `EAC_ACTIVE`/`EAC_AVAILABLE`; fail means it stays inhibited. Also test a transient hands-on inhibit
+  against a latched inhibit. If there is no in-band recovery, a full vehicle power cycle is required.
+
+### Phase 3: upstream status
+
+[commaai/opendbc#4098](https://github.com/commaai/opendbc/pull/4098) (angle steering steps from last
+inactive angle) was closed unmerged on 2026-11-23. This fork fixes the issue on the openpilot side and
+leaves panda safety unchanged. An upstream safety change remains separate and upstream-first, and
+requires a firmware build plus bench testing.
+
+### Testing and CI
+
+- Phase 1/2 regression tests: `opendbc/car/tests/test_angle_steering_engage.py` covers the 14->0
+  incident vector and controller tests; `openpilot/sunnypilot/selfdrive/controls/lib/tests/test_angle_engagement.py`
+  covers the gate, monitor and `ControlsExt.update_lateral_active` integration;
+  `openpilot/selfdrive/car/tests/test_car_events.py` covers the Tesla steering-fault diagnostics
+  including the 5 s persistence boundary; `opendbc/car/tests/test_angle_safety_params.py` checks
+  cross-brand vehicle-model/safety-constant consistency; `opendbc/car/tests/test_angle_steering_scenarios.py`
+  runs the per-brand scenario matrix: engage-in-curve, hands-on/override where the brand has a
+  controller path (Tesla `hands_on_level`, Toyota torque, Nissan/PSA override, BYD via `latActive`
+  disengage from the override state), standstill/stop&go, and gas/MADS controller-invariance checks.
+- Local replay validation (not part of this repo): route `0000000f` segments 64-66 had 14 blocked active
+  frames before and 0 after the Phase 1 anchor fix.
+- Safety tests run on device (`test_tesla`, `test_byd`, `test_nissan`, `test_psa`).
+
 ## Other Documentation
 - [commaai/openpilot wiki - Tesla](https://github.com/commaai/openpilot/wiki/Tesla) — Official commaai documentation on Tesla hardware compatibility, flashing, and general openpilot/Tesla usage. Useful reference for HW1/HW2 support setup and troubleshooting.
 - [CARS.md](https://github.com/commaai/openpilot/blob/master/docs/CARS.md) — Official list of supported vehicles and their feature coverage in openpilot.
