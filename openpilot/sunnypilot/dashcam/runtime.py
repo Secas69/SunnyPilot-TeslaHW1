@@ -27,8 +27,10 @@ from openpilot.sunnypilot.dashcam.backend import (BackendProfile, load_profile, 
                                                   backend_name, default_profile, is_fresh, api_host,
                                                   upload_urls_url, route_files_url, legacy_upload_url)
 from openpilot.sunnypilot.dashcam.selection import (FILE_ORDER, Segment, list_segments, select_segments,
+                                                   filter_sentry_current_route, is_sentry_segment,
                                                    include_from_param, effective_include,
-                                                   segment_file_candidates, UPLOAD_ATTR_NAME, UPLOAD_ATTR_VALUE)
+                                                   segment_file_candidates, UPLOAD_ATTR_NAME,
+                                                   UPLOAD_ATTR_VALUE)
 from urllib.parse import urlsplit
 
 TICK = 1.0
@@ -256,6 +258,7 @@ class DashcamRuntime:
     self._next_retry: dict[str, float] = {}
     self._route_files_cache: dict[str, tuple[float, set[str]]] = {}
     self._plan_cache: tuple[float, list[Segment]] | None = None
+    self._plan_filter_key: tuple[bool, bool, str, int] | None = None
     self._idle_until = -1e9
 
     self.reload_settings()
@@ -375,16 +378,43 @@ class DashcamRuntime:
     return rel.replace(os.sep, "/")
 
   # ----- selection -----
+  def _current_route(self) -> str:
+    raw = self._read("CurrentRoute")
+    if isinstance(raw, (bytes, bytearray)):
+      try:
+        raw = bytes(raw).decode("utf-8", "replace")
+      except Exception:
+        return ""
+    return raw.strip() if isinstance(raw, str) else ""
+
+  def _sentry_parked(self) -> bool:
+    return self._read_bool("SentryEnabled", False) and self._read_bool("IsOffroad", False)
+
+  def _segment_is_sentry(self, segment: Segment) -> bool:
+    if is_sentry_segment(segment):
+      return True
+    return bool(self._sentry_parked() and self._current_route() == segment.route_id)
+
   def plan(self) -> list[Segment]:
     now_m = self._monotonic()
-    if self._plan_cache is not None and now_m - self._plan_cache[0] < PLAN_REFRESH:
+    sentry_enabled = self._read_bool("SentryEnabled", False)
+    offroad = self._read_bool("IsOffroad", False)
+    current_route = self._current_route() if (sentry_enabled and offroad) else ""
+    filter_key = (sentry_enabled, offroad, current_route, self.scope)
+    if self._plan_cache is not None and self._plan_filter_key == filter_key and \
+       now_m - self._plan_cache[0] < PLAN_REFRESH:
       return self._plan_cache[1]
 
-    segments = select_segments(list_segments(self.root), self.scope)
+    segments = list_segments(self.root)
+    segments = filter_sentry_current_route(segments, sentry_enabled, offroad, current_route)
+    segments = select_segments(segments, self.scope)
     self._plan_cache = (now_m, segments)
+    self._plan_filter_key = filter_key
     return segments
 
   def _segment_candidates(self, segment: Segment, include: dict[str, bool]) -> list[str]:
+    if self._segment_is_sentry(segment):
+      return []
     candidates = segment_file_candidates(segment, include)
     candidates = [p for p in candidates if not self._given_up(p)]
     if not candidates:
@@ -819,6 +849,9 @@ class DashcamRuntime:
       for path, (url, entry_headers) in zip(batch, entries, strict=False):
         if self.paused:
           break
+        if self._segment_is_sentry(segment):
+          cloudlog.info("dashcam upload stopped: segment became a sentry park route")
+          return total
         # the budget is a hard limit: never start another file once it is used up
         budget_left = self._budget_left()
         if budget_left is not None and budget_left <= 0:

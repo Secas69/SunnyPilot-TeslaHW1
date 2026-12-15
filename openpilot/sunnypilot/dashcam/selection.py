@@ -20,6 +20,7 @@ from collections.abc import Callable
 # so the second part is 10 hex characters: 0000000d--41757d063e--9
 SEGMENT_RE = re.compile(r"^(?P<route>[0-9a-f]{8}--[0-9a-f]{10})--(?P<seg>\d+)$")
 PRESERVE_ATTR_NAME = "user.preserve"
+SENTRY_ATTR_NAME = "user.sentry"
 UPLOAD_ATTR_NAME = "user.upload"
 UPLOAD_ATTR_VALUE = b"1"
 
@@ -73,12 +74,14 @@ def segment_sort_key(name: str) -> tuple[int, int, int] | None:
 def list_segments(root: str, now: float | None = None, max_age_days: float | None = None,
                   isdir: Callable[[str], bool] = os.path.isdir,
                   listdir: Callable[[str], list[str]] = os.listdir,
-                  getctime: Callable[[str], float] = os.path.getctime) -> list[Segment]:
+                  getctime: Callable[[str], float] = os.path.getctime,
+                  getxattr: Callable[[str, str], bytes] | None = None) -> list[Segment]:
   try:
     names = listdir(root)
   except OSError:
     return []
 
+  xattr_fn = getxattr if getxattr is not None else getattr(os, "getxattr", None)
   segments: list[Segment] = []
   for name in names:
     match = SEGMENT_RE.match(name)
@@ -103,10 +106,24 @@ def list_segments(root: str, now: float | None = None, max_age_days: float | Non
       except OSError:
         continue
 
-    try:
-      preserved = os.getxattr(path, PRESERVE_ATTR_NAME) == UPLOAD_ATTR_VALUE
-    except (OSError, AttributeError):
-      preserved = False
+    preserved = False
+    if xattr_fn is not None:
+      try:
+        preserved = xattr_fn(path, PRESERVE_ATTR_NAME) == UPLOAD_ATTR_VALUE
+      except (OSError, AttributeError):
+        preserved = False
+      # park routes belong to the sentry uploader, never to the dashcam uploader; also check the
+      # route's first segment as fallback when the marker on this segment is not set yet
+      sentry_marked = False
+      for candidate in (path, os.path.join(root, f"{match.group('route')}--0")):
+        try:
+          if xattr_fn(candidate, SENTRY_ATTR_NAME) == UPLOAD_ATTR_VALUE:
+            sentry_marked = True
+            break
+        except (OSError, AttributeError):
+          pass
+      if sentry_marked:
+        continue
 
     segments.append(Segment(
       name=name,
@@ -130,6 +147,28 @@ def group_by_route(segments: list[Segment]) -> list[tuple[str, list[Segment]]]:
       index[segment.route_id] = len(groups)
       groups.append((segment.route_id, [segment]))
   return groups
+
+
+def filter_sentry_current_route(segments: list[Segment], sentry_enabled: bool, offroad: bool,
+                                current_route: str) -> list[Segment]:
+  route = (current_route or "").strip()
+  if not (sentry_enabled and offroad and route):
+    return list(segments)
+  return [segment for segment in segments if segment.route_id != route]
+
+
+def is_sentry_segment(segment: Segment, getxattr: Callable[[str, str], bytes] | None = None) -> bool:
+  xattr_fn = getxattr if getxattr is not None else getattr(os, "getxattr", None)
+  if xattr_fn is None:
+    return False
+  sibling = os.path.join(os.path.dirname(segment.path), f"{segment.route_id}--0")
+  for candidate in (segment.path, sibling):
+    try:
+      if xattr_fn(candidate, SENTRY_ATTR_NAME) == UPLOAD_ATTR_VALUE:
+        return True
+    except (OSError, AttributeError):
+      pass
+  return False
 
 
 def select_segments(segments: list[Segment], scope: int) -> list[Segment]:

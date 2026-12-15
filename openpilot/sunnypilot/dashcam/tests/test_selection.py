@@ -110,6 +110,45 @@ class TestListSegments(unittest.TestCase):
     with tempfile.TemporaryDirectory() as base:
       self.assertEqual(sel.list_segments(os.path.join(base, "nope")), [])
 
+  def test_sentry_park_segments_are_skipped(self):
+    with tempfile.TemporaryDirectory() as base:
+      drive = self._make(base, "0000000a--1111111111--1")
+      park = self._make(base, "0000000b--2222222222--0")
+      xattrs = {(park, sel.SENTRY_ATTR_NAME): b"1"}
+      segments = sel.list_segments(base, getxattr=lambda path, name: xattrs.get((path, name), b""))
+      names = [segment.name for segment in segments]
+      self.assertEqual(names, [os.path.basename(drive)])
+
+
+class TestSentryCurrentRouteFilter(unittest.TestCase):
+  def _segments(self):
+    return [_segment("0000000a--1111111111--0", "0000000a--1111111111", 0, "/a"),
+            _segment("0000000b--2222222222--0", "0000000b--2222222222", 0, "/b")]
+
+  def test_filters_current_route_only_when_parked_sentry_enabled(self):
+    segments = self._segments()
+    filtered = sel.filter_sentry_current_route(segments, True, True, "0000000b--2222222222")
+    self.assertEqual([s.route_id for s in filtered], ["0000000a--1111111111"])
+    self.assertEqual(len(sel.filter_sentry_current_route(segments, False, True, "0000000b--2222222222")), 2)
+    self.assertEqual(len(sel.filter_sentry_current_route(segments, True, False, "0000000b--2222222222")), 2)
+    self.assertEqual(len(sel.filter_sentry_current_route(segments, True, True, "")), 2)
+
+  def test_is_sentry_segment_checks_route_zero_fallback(self):
+    with tempfile.TemporaryDirectory() as base:
+      seg0 = os.path.join(base, "0000000b--2222222222--0")
+      seg1 = os.path.join(base, "0000000b--2222222222--1")
+      os.makedirs(seg0)
+      os.makedirs(seg1)
+      xattrs = {(seg0, sel.SENTRY_ATTR_NAME): b"1"}
+
+      def getxattr(path, name):
+        return xattrs.get((path, name), b"")
+
+      segments = sel.list_segments(base, getxattr=getxattr)
+      self.assertEqual(segments, [])
+      seg1_obj = _segment(os.path.basename(seg1), "0000000b--2222222222", 1, seg1)
+      self.assertTrue(sel.is_sentry_segment(seg1_obj, getxattr=getxattr))
+
 
 class TestSelectSegments(unittest.TestCase):
   def setUp(self):

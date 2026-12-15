@@ -254,9 +254,11 @@ void loggerd_thread() {
   }
 
   LoggerdState s;
+  // publish the route name before the first segment directory exists so consumers never see the
+  // previous route while the new park/drive route is already being written
+  Params().put("CurrentRoute", s.logger.routeName());
   // init logger
   logger_rotate(&s);
-  Params().put("CurrentRoute", s.logger.routeName());
 
   std::map<std::string, EncoderInfo> encoder_infos_dict;
   std::vector<RemoteEncoder*> encoders_with_audio;
