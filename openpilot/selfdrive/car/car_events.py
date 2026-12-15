@@ -1,4 +1,5 @@
 from openpilot.cereal import log
+from openpilot.common.swaglog import cloudlog
 from opendbc.car.structs import car
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.car_helpers import interfaces
@@ -22,9 +23,47 @@ class CarEvents:
     self.no_steer_warning = False
     self.silent_steer_warning = True
 
+    self.tesla_temp_fault_frames = 0
+    self.tesla_temp_fault_active = False
+    self.tesla_temp_fault_persistent_logged = False
+    self.tesla_perm_fault_active = False
+
+  def _update_tesla_steer_fault_diagnostics(self, CS: car.CarState):
+    if CS.steerFaultTemporary:
+      if not self.tesla_temp_fault_active:
+        self.tesla_temp_fault_active = True
+        self.tesla_temp_fault_frames = 1
+        self.tesla_temp_fault_persistent_logged = False
+        cloudlog.event('tesla_steer_fault_temporary_onset', vEgo=float(CS.vEgo),
+                       steerFaultPermanent=bool(CS.steerFaultPermanent))
+      else:
+        self.tesla_temp_fault_frames += 1
+
+      duration_s = self.tesla_temp_fault_frames * DT_CTRL
+      if duration_s >= 5.0 and not self.tesla_temp_fault_persistent_logged:
+        self.tesla_temp_fault_persistent_logged = True
+        cloudlog.event('tesla_steer_fault_temporary_persistent', error=True, duration_s=duration_s,
+                       vEgo=float(CS.vEgo), steerFaultPermanent=bool(CS.steerFaultPermanent))
+    elif self.tesla_temp_fault_active:
+      cloudlog.event('tesla_steer_fault_temporary_clear', duration_s=self.tesla_temp_fault_frames * DT_CTRL,
+                     vEgo=float(CS.vEgo))
+      self.tesla_temp_fault_frames = 0
+      self.tesla_temp_fault_active = False
+      self.tesla_temp_fault_persistent_logged = False
+
+    if CS.steerFaultPermanent:
+      if not self.tesla_perm_fault_active:
+        self.tesla_perm_fault_active = True
+        cloudlog.event('tesla_steer_fault_permanent_onset', error=True, vEgo=float(CS.vEgo))
+    else:
+      self.tesla_perm_fault_active = False
+
   def update(self, CS: car.CarState, CS_prev: car.CarState, CC: car.CarControl):
     if self.CP.brand in ('body', 'mock'):
       return Events()
+
+    if self.CP.brand == 'tesla':
+      self._update_tesla_steer_fault_diagnostics(CS)
 
     events = self.create_common_events(CS, CS_prev)
 
