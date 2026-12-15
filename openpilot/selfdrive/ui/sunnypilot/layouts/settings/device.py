@@ -101,6 +101,12 @@ class DeviceLayoutSP(DeviceLayout):
       param="DashcamUpload",
     )
 
+    self._sentry_toggle = toggle_item_sp(
+      title=lambda: tr("Sentry Mode"),
+      description=lambda: tr("Records continuously while parked; only segments around events are uploaded."),
+      param="SentryEnabled",
+    )
+
     self._onroad_uploads_and_reset_settings = dual_button_item_sp(
       left_text=lambda: tr("Onroad Uploads"),
       left_callback=lambda: ui_state.params.put_bool("OnroadUploads", not ui_state.params.get_bool("OnroadUploads")),
@@ -135,6 +141,7 @@ class DeviceLayoutSP(DeviceLayout):
       LineSeparator(),
       self._dashcam_upload_toggle,
       self._onroad_uploads_and_reset_settings,
+      self._sentry_toggle,
       Spacer(10),
       LineSeparator(height=10),
       self._power_buttons,
@@ -149,6 +156,7 @@ class DeviceLayoutSP(DeviceLayout):
     super().show_event()
     # the master switch also lives in the Dashcam panel, so re-read it when this page opens
     self._dashcam_upload_toggle.action_item.set_state(ui_state.params.get_bool("DashcamUpload"))
+    self._sentry_toggle.action_item.set_state(ui_state.params.get_bool("SentryEnabled"))
 
   @staticmethod
   def wake_mode_description() -> str:

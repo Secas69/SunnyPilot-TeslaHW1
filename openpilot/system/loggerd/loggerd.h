@@ -45,6 +45,19 @@ inline int livestream_height() {
 constexpr char PRESERVE_ATTR_NAME[] = "user.preserve";
 constexpr char PRESERVE_ATTR_VALUE = '1';
 
+inline bool sentry_offroad() {
+  Params p;
+  return p.getBool("IsOffroad") && p.getBool("SentryEnabled");
+}
+
+inline bool sentry_cabin() {
+  return sentry_offroad() && Params().getBool("SentryRecordCabin");
+}
+
+inline bool sentry_audio() {
+  return sentry_offroad() && Params().getBool("SentryRecordAudio");
+}
+
 struct EncoderSettings {
   cereal::EncodeIndex::Type encode_type;
   int bitrate;
@@ -113,7 +126,7 @@ const EncoderInfo main_wide_road_encoder_info = {
 const EncoderInfo main_cabin_encoder_info = {
   .publish_name = "cabinEncodeData",
   .filename = "dcamera.hevc",
-  .record = Params().getBool("RecordFront"),
+  .record = Params().getBool("RecordFront") || sentry_cabin(),
   .get_settings = [](int in_width){return EncoderSettings::MainEncoderSettings(in_width);},
   INIT_ENCODE_FUNCTIONS(CabinEncode),
 };
@@ -152,7 +165,7 @@ const EncoderInfo stream_cabin_encoder_info = {
 const EncoderInfo qcam_encoder_info = {
   .publish_name = "qNarrowRoadEncodeData",
   .filename = "qcamera.ts",
-  .include_audio = Params().getBool("RecordAudio"),
+  .include_audio = Params().getBool("RecordAudio") || sentry_audio(),
   .frame_width = 526,
   .frame_height = 330,
   .get_settings = [](int){return EncoderSettings::QcamEncoderSettings();},

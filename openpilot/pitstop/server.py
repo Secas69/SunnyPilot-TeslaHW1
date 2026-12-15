@@ -16,6 +16,7 @@ from .osm import OsmMixin
 from .diagnostics import DiagnosticMixin
 from .logs import LogMixin
 from .utils import UtilMixin
+from .sentry import SentryMixin
 from .constants import HOST, PORT, EXTERNAL_PORT, PITSTOP_DATA_DIR
 
 logger = logging.getLogger("pitstop")
@@ -51,7 +52,7 @@ async def access_log_middleware(request, handler):
     raise
 
 
-class PitStopServer(HandlerMixin, SubscriberMixin, ModelMixin, OsmMixin, DiagnosticMixin, LogMixin, UtilMixin):
+class PitStopServer(HandlerMixin, SubscriberMixin, ModelMixin, OsmMixin, DiagnosticMixin, LogMixin, UtilMixin, SentryMixin):
 
   def __init__(self):
     self.params = Params()
@@ -177,6 +178,11 @@ class PitStopServer(HandlerMixin, SubscriberMixin, ModelMixin, OsmMixin, Diagnos
     app.router.add_delete("/api/vehicle/select", self.handle_vehicle_select)
     app.router.add_get("/api/vehicle/fingerprint_diagnostics", self.handle_fingerprint_diagnostics)
     app.router.add_get("/api/vehicle/ignition_diagnostics", self.handle_ignition_diagnostics)
+
+    # Sentry
+    app.router.add_get("/api/sentry/status", self.handle_sentry_status)
+    app.router.add_get("/api/sentry/events", self.handle_sentry_events)
+    app.router.add_post("/api/sentry/events/delete", self.handle_sentry_events_delete)
 
     # OpenAPI / Swagger
     app.router.add_get("/openapi.json", self.handle_openapi)

@@ -18,6 +18,7 @@ from openpilot.common.realtime import set_core_affinity
 from openpilot.common.hardware.hw import Paths
 from openpilot.system.loggerd.xattr_cache import getxattr, setxattr
 from openpilot.common.swaglog import cloudlog
+from openpilot.sunnypilot.sentry.ring import is_park_segment
 
 NetworkType = log.DeviceState.NetworkType
 UPLOAD_ATTR_NAME = 'user.upload'
@@ -60,6 +61,10 @@ def listdir_by_creation(d: str) -> list[str]:
     cloudlog.exception("listdir_by_creation failed")
     return []
 
+def is_sentry_current_route(logdir: str, sentry_enabled: bool, offroad: bool, current_route: str) -> bool:
+  return bool(sentry_enabled and offroad and current_route and logdir.startswith(current_route + "--"))
+
+
 def clear_locks(root: str) -> None:
   for logdir in os.listdir(root):
     path = os.path.join(root, logdir)
@@ -88,9 +93,26 @@ class Uploader:
   def list_upload_files(self, metered: bool) -> Iterator[tuple[str, str, str]]:
     r = self.params.get("AthenadRecentlyViewedRoutes")
     requested_routes = [] if r is None else [route for route in r.split(",") if route]
+    try:
+      current_route = self.params.get("CurrentRoute") or ""
+      if isinstance(current_route, (bytes, bytearray)):
+        current_route = current_route.decode("utf-8", errors="ignore")
+      current_route = str(current_route)
+    except Exception:
+      current_route = ""
+    try:
+      sentry_enabled = bool(self.params.get_bool("SentryEnabled"))
+      offroad = bool(self.params.get_bool("IsOffroad"))
+    except Exception:
+      sentry_enabled = False
+      offroad = False
 
     for logdir in listdir_by_creation(self.root):
       path = os.path.join(self.root, logdir)
+      if is_park_segment(path, root=self.root):
+        continue
+      if is_sentry_current_route(logdir, sentry_enabled, offroad, current_route):
+        continue
       try:
         names = os.listdir(path)
       except OSError:

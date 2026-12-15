@@ -19,6 +19,7 @@ from openpilot.selfdrive.ui.sunnypilot.layouts.settings.display import DisplayLa
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.models import ModelsLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.network import NetworkUISP
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.osm import OSMLayout
+from openpilot.selfdrive.ui.sunnypilot.layouts.settings.sentry import SentryLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.software import SoftwareLayoutSP
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.speed_limit_controller import SpeedLimitControllerLayout
 from openpilot.selfdrive.ui.sunnypilot.layouts.settings.steering import SteeringLayout
@@ -55,6 +56,7 @@ OP.PanelType = IntEnum(  # type: ignore[assignment] # ty: ignore[invalid-assignm
     "VEHICLE",
     "SPEED_LIMIT_CONTROLLER",
     "DASHCAM",
+    "SENTRY",
   ],
   start=0,
 )
@@ -64,6 +66,7 @@ OP.PanelType = IntEnum(  # type: ignore[assignment] # ty: ignore[invalid-assignm
 PANEL_GATES = (
   ("SLCEnabled", OP.PanelType.SPEED_LIMIT_CONTROLLER, OP.PanelType.CRUISE),
   ("DashcamUpload", OP.PanelType.DASHCAM, OP.PanelType.DEVICE),
+  ("SentryEnabled", OP.PanelType.SENTRY, OP.PanelType.DEVICE),
 )
 
 
@@ -133,6 +136,7 @@ class SettingsLayoutSP(OP.SettingsLayout):
       OP.PanelType.CRUISE: PanelInfo(tr_noop("Cruise"), CruiseLayout(), icon="icons/speed_limit.png"),
       OP.PanelType.SPEED_LIMIT_CONTROLLER: PanelInfo(tr_noop("Speed Limit Control"), SpeedLimitControllerLayout(), icon="icons/speed_limit.png"),
       OP.PanelType.DASHCAM: PanelInfo(tr_noop("Dashcam"), DashcamLayout(), icon="icons/wifi_uploading.png"),
+      OP.PanelType.SENTRY: PanelInfo(tr_noop("Sentry"), SentryLayout(), icon="icons/monitoring.png"),
       OP.PanelType.VISUALS: PanelInfo(tr_noop("Visuals"), VisualsLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_visuals.png"),
       OP.PanelType.DISPLAY: PanelInfo(tr_noop("Display"), DisplayLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_display.png"),
       OP.PanelType.OSM: PanelInfo(tr_noop("OSM"), OSMLayout(), icon="../../sunnypilot/selfdrive/assets/offroad/icon_map.png"),
@@ -201,6 +205,8 @@ class SettingsLayoutSP(OP.SettingsLayout):
     # the dashcam panel only exists while its master switch is on
     if panel_type == OP.PanelType.DASHCAM:
       return ui_state.params.get_bool("DashcamUpload")
+    if panel_type == OP.PanelType.SENTRY:
+      return ui_state.params.get_bool("SentryEnabled")
     return True
 
   def _rebuild_sidebar(self, rect: rl.Rectangle) -> None:

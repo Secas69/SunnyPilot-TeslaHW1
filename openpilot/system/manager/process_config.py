@@ -25,9 +25,45 @@ def notcar(started: bool, params: Params, CP: car.CarParams) -> bool:
 def iscar(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and not CP.notCar
 
+def micd_run(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return iscar(started, params, CP) or ((not PC) and (not started) and params.get_bool("SentryEnabled"))
+
 def logging(started: bool, params: Params, CP: car.CarParams) -> bool:
   run = (not CP.notCar) or not params.get_bool("DisableLogging")
   return started and run
+
+def sentry_recording(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # continuous parked recording only while offroad and sentry is enabled
+  return (not PC) and (not started) and params.get_bool("SentryEnabled")
+
+def sentry_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return (not PC) and (not started) and params.get_bool("SentryEnabled")
+
+def sentryd_alive() -> bool:
+  try:
+    from openpilot.sunnypilot.sentry.status import read_heartbeat
+    return read_heartbeat() is not None
+  except Exception:
+    return False
+
+def loggerd_run(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # sentryd marks the running park route with SentryParked; the marker forces loggerd to stop at the
+  # park/drive boundary so the drive gets its own route instead of extending the park route
+  if params.get_bool("SentryParked"):
+    if not started:
+      return (not PC) and params.get_bool("SentryEnabled")
+    if sentryd_alive():
+      return False
+  return logging(started, params, CP)
+
+def encoderd_run(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started or sentry_recording(started, params, CP)
+
+def camerad_run(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return driverview(started, params, CP) or livestream(started, params, CP) or sentry_recording(started, params, CP)
+
+def sensord_run(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return started or sentry_recording(started, params, CP)
 
 def ublox_available() -> bool:
   return os.path.exists('/dev/ttyHS0') and not os.path.exists('/persist/comma/use-quectel-gps')
@@ -129,16 +165,16 @@ def and_(*fns):
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
 
-  NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
-  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
+  NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], loggerd_run),
+  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], encoderd_run),
   NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(livestream, notcar)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 
-  NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(driverview, livestream), enabled=not WEBCAM),
+  NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], camerad_run, enabled=not WEBCAM),
   PythonProcess("webcamerad", "openpilot.system.camerad.webcam.camerad", driverview, enabled=WEBCAM),
   PythonProcess("proclogd", "openpilot.system.proclogd", only_onroad, enabled=platform.system() != "Darwin"),
   PythonProcess("journald", "openpilot.system.journald", only_onroad, platform.system() != "Darwin"),
-  PythonProcess("micd", "openpilot.system.micd", iscar),
+  PythonProcess("micd", "openpilot.system.micd", micd_run),
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, is_stock_model)),
@@ -146,7 +182,9 @@ procs = [
   PythonProcess("mapsd", "openpilot.selfdrive.navigation.mapsd", navigation),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", driverview, enabled=(WEBCAM or not PC)),
 
-  PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
+  PythonProcess("sensord", "openpilot.system.sensord.sensord", sensord_run, enabled=not PC),
+  PythonProcess("sentryd", "openpilot.sunnypilot.sentry.runtime", sentry_enabled, enabled=not PC, restart_if_crash=True),
+  PythonProcess("sentry_uploader", "openpilot.sunnypilot.sentry.upload", sentry_enabled, enabled=not PC, restart_if_crash=True),
   # the sunnylink settings restore and the onboarding close the UI via gui_app.request_close()
   # and rely on the manager to bring it back, see commaai/openpilot#38566
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run, restart_if_crash=True),
