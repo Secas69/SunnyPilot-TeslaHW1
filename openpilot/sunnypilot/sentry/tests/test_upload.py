@@ -792,5 +792,44 @@ def test_finalize_missing_neighbor_waits_for_active_route_lock(tmp_path):
   assert index.load()["events"][0]["uploaded"] is True
 
 
+def test_finalize_uploaded_segments_deleted_by_cleanup_on_active_route(tmp_path):
+  root = tmp_path / "realdata"
+  xattrs = FakeXattrs()
+  # active route is at segment 6; the event segments 1..3 were already uploaded and cleaned up
+  for seg in (5, 6):
+    os.makedirs(os.path.join(str(root), f"{ROUTE}--{seg}"))
+  lock_path = os.path.join(str(root), f"{ROUTE}--6", "rlog.lock")
+  with open(lock_path, "w") as handle:
+    handle.write("")
+  index = EventIndex(str(tmp_path / "state"))
+  index.record("alarm", ROUTE, [1, 2, 3], event_id="e" * 32)
+  up = make_uploader(tmp_path, base_params(), FakeSession(), xattrs)
+
+  up.tick(1, False)
+
+  assert index.load()["events"][0]["uploaded"] is True
+
+
+def test_finalize_waits_for_missing_future_segment_on_active_route(tmp_path):
+  root = tmp_path / "realdata"
+  xattrs = FakeXattrs()
+  seg_path = os.path.join(str(root), f"{ROUTE}--5")
+  os.makedirs(seg_path)
+  xattrs.set(seg_path, ring.UPLOAD_ATTR_NAME, ring.ATTR_VALUE)
+  lock_path = os.path.join(seg_path, "rlog.lock")
+  with open(lock_path, "w") as handle:
+    handle.write("")
+  index = EventIndex(str(tmp_path / "state"))
+  index.record("alarm", ROUTE, [4, 5, 6], event_id="f" * 32)
+  up = make_uploader(tmp_path, base_params(), FakeSession(), xattrs)
+
+  up.tick(1, False)
+  assert index.load()["events"][0]["uploaded"] is False
+
+  os.remove(lock_path)
+  up.tick(1, False)
+  assert index.load()["events"][0]["uploaded"] is True
+
+
 if __name__ == "__main__":
   raise SystemExit(pytest.main([__file__, "-q"]))

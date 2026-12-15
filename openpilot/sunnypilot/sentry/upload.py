@@ -482,11 +482,29 @@ class SentryUploader:
       pass
     return False
 
+  def _event_done(self, event: dict, route_id: str, active: bool, current_seg: int | None) -> bool:
+    for segment in event.get("segments") or []:
+      try:
+        seg = int(segment)
+      except (TypeError, ValueError):
+        continue
+      segment_dir = os.path.join(self.root, f"{route_id}--{seg}")
+      if not os.path.isdir(segment_dir):
+        # a missing segment in the future of an active route may still be created; a missing
+        # past segment was either never recorded or already uploaded and cleaned up
+        if active and current_seg is not None and seg > current_seg:
+          return False
+        continue
+      if not ring.is_segment_uploaded(segment_dir, get_xattr=self.get_xattr):
+        return False
+    return True
+
   def finalize_pending_events(self) -> list[str]:
     try:
       index = EventIndex(self._state_root())
       data = index.load()
       ids: list[str] = []
+      route_state: dict[str, tuple[bool, int | None]] = {}
       for event in data.get("events", []):
         if event.get("uploaded"):
           continue
@@ -495,19 +513,10 @@ class SentryUploader:
         route = str(event.get("route") or "")
         if not route:
           continue
-        if self.route_is_active(route):
-          continue
-        segments = event.get("segments") or []
-        all_done = True
-        for s in segments:
-          segment_dir = os.path.join(self.root, f"{route}--{s}")
-          if not os.path.isdir(segment_dir):
-            continue
-          if ring.is_segment_uploaded(segment_dir, get_xattr=self.get_xattr):
-            continue
-          all_done = False
-          break
-        if all_done:
+        if route not in route_state:
+          route_state[route] = (self.route_is_active(route), ring.current_segment(self.root, route))
+        active, current_seg = route_state[route]
+        if self._event_done(event, route, active, current_seg):
           ids.append(event["eventId"])
       if ids:
         index.mark_uploaded_many(ids)
@@ -516,39 +525,8 @@ class SentryUploader:
       return []
 
   def _update_event_index(self, route_id: str, seg_index: int, *, route_active=None) -> None:
-    try:
-      index = EventIndex(self._state_root())
-      data = index.load()
-      active = self.route_is_active(route_id) if route_active is None else route_active
-      ids: list[str] = []
-      for event in data.get("events", []):
-        if event.get("uploaded"):
-          continue
-        if event.get("route") != route_id:
-          continue
-        segments = event.get("segments") or []
-        if seg_index not in segments:
-          continue
-        all_done = True
-        for s in segments:
-          if s == seg_index:
-            continue
-          segment_dir = os.path.join(self.root, f"{route_id}--{s}")
-          if not os.path.isdir(segment_dir):
-            if active:
-              all_done = False
-              break
-            continue
-          if ring.is_segment_uploaded(segment_dir, get_xattr=self.get_xattr):
-            continue
-          all_done = False
-          break
-        if all_done:
-          ids.append(event["eventId"])
-      if ids:
-        index.mark_uploaded_many(ids)
-    except Exception:
-      pass
+    del route_id, seg_index, route_active
+    self.finalize_pending_events()
 
   # ----- segment upload -----
   def _upload_segment(self, name: str, route_id: str, seg_index: int,
