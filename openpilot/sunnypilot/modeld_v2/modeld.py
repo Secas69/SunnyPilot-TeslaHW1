@@ -268,7 +268,10 @@ def main(demo=False):
   cloudlog.bind(daemon=PROCESS_NAME)
   setproctitle(PROCESS_NAME)
 
-  CHESTNUT = _find_driving_pkl(get_active_bundle(chestnut=True)) is not None and (chestnut_present() or (cable_connected() and not usb_host_connected()))
+  chestnut_on_usb = chestnut_present()
+  CHESTNUT = _find_driving_pkl(get_active_bundle(chestnut=True)) is not None and (chestnut_on_usb or (cable_connected() and not usb_host_connected()))
+  if CHESTNUT and chestnut_on_usb:
+    CHESTNUT = wait_for_stable_chestnut()
   if CHESTNUT:
     from tinygrad.runtime.ops_amd import AMDDevice
     AMDDevice.wait_timeout_ms = 3000
@@ -524,6 +527,10 @@ def main(demo=False):
       params.put_bool("ChestnutLoading", False)
       assert small_model is not None
       model = small_model
+      long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
+      desire_frames = [q.shape[0] for name, q in model.adapter.input_queues.items() if 'desire' in name]
+      if desire_frames:
+        DH.turn_repulse = min(desire_frames) - 2
       if chestnut_state is not None:
         chestnut_state.big = False
       run_count = 0

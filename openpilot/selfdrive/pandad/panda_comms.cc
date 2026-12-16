@@ -146,6 +146,7 @@ void PandaUsbHandle::handle_usb_issue(int err, const char func[]) {
   if (err == LIBUSB_ERROR_NO_DEVICE) {
     LOGE("lost connection");
     connected = false;
+    comms_healthy = false;
   }
   // TODO: check other errors, is simply retrying okay?
 }
