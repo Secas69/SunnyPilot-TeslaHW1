@@ -157,8 +157,10 @@ be a source base).
   pitstop endpoints.
 - **Multi-panda / USB-panda:** pandad runs one instance per panda (internal SPI plus libusb for external USB
   pandas); each panda gets `bus_offset = index * 4`, its own `safetyConfigs[i]` (falling back to SILENT), DFU
-  recovery/flashing, and `num_pandas` limits the firmware query and fingerprinting to existing buses. F4
-  firmware is not included, so F4 flashing is a no-op with a warning.
+  recovery/flashing, and `num_pandas` limits the firmware query and fingerprinting to existing buses. The
+  panda submodule has no stm32f4 board; deprecated F4 (white/black) pandas are not in
+  `Panda.SUPPORTED_DEVICES`, so `pandad.flash_panda` skips them with a warning and `Panda.flash()` refuses
+  them.
 - **Roadmap:** Tesla Legacy support, `op fork` and the PitStop local web UI are available. Planned by
   P6g9YHK6 (not done here): feature parity with other openpilot-supported cars, HW2/AP2 support, Pre-AP
   support and a prototype replacement for the Tesla app.

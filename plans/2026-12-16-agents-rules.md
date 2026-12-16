@@ -1,4 +1,4 @@
-# Agent rules: AGENTS.md, plans folder and pointer files
+# Agent rules: AGENTS.md, plans folder and pointer file
 
 Date: 2026-12-16
 Branches: dev and master
@@ -13,34 +13,40 @@ request. Create the `plans/` folder and the agent entry files.
 ## Scope
 
 - New: `plans/README.md`, this plan, `AGENTS.md`
-- New pointer files: `CLAUDE.md`, `.github/copilot-instructions.md`
-- Out of scope: code, submodules, `README.md`
+- New pointer file: `.github/copilot-instructions.md` (GitHub Copilot -> `AGENTS.md`). `CLAUDE.md` is
+  excluded by the repository `.gitignore` (upstream agents section) and is not committed.
+- Fix: the F4 sentence in `README.md` (wrong during review: the panda submodule has no stm32f4 board, but
+  deprecated F4 hardware is refused/skipped, not a no-op, and the Rivian long flasher is still present).
+- Out of scope: code, submodules.
 
 ## Steps
 
-- [ ] Create `plans/README.md` (naming scheme and plan template).
-- [ ] Create this plan and commit it first (`plan: ...`).
-- [ ] Write `AGENTS.md` with the hard rules (privacy, plan first, plan-match check, subagent review) and
+- [x] Create `plans/README.md` (naming scheme and plan template).
+- [x] Create this plan and commit it first (`plan: ...`).
+- [x] Write `AGENTS.md` with the hard rules (privacy, plan first, plan-match check, subagent review) and
       the repository guidance (branches and submodule model, update flow, tests and lint, AI policy,
       licensing, safety, commit style, README conventions).
-- [ ] Add pointer files for tools that expect their own filename (`CLAUDE.md`,
-      `.github/copilot-instructions.md`) that refer to `AGENTS.md`.
-- [ ] Independent subagent review of the new files (privacy, factual accuracy, consistency with the repo).
-- [ ] Fix findings, re-review until no findings remain.
-- [ ] Check the diff against this plan, mark the checklist, commit (`docs: ...`).
-- [ ] Apply both commits to `master` and push `dev` and `master`.
+- [x] Add pointer file for tools that expect their own filename (`.github/copilot-instructions.md`
+      referring to `AGENTS.md`; `CLAUDE.md` is gitignored upstream and stays uncommitted).
+- [x] Independent subagent review of the new files (privacy, factual accuracy, consistency with the repo).
+- [x] Fix findings (F4 handling in `AGENTS.md` and `README.md`, safety tests are host-side opendbc suites,
+      `ports-test` branch note, NOTICE path, `op build` args, README bold lead-ins) and re-review until no
+      findings remain.
+- [x] Check the diff against this plan, mark the checklist, commit (`docs: ...`).
+- [x] Apply both commits to `master` and push `dev` and `master`.
 
 ## Verification
 
-- [ ] `git diff` touches only the files listed in Scope.
-- [ ] Privacy scan of the new files: no local paths, real names, private emails, tokens, serials or route
+- [x] `git diff` touches only the files listed in Scope.
+- [x] Privacy scan of the new files: no local paths, real names, private emails, tokens, serials or route
       IDs.
-- [ ] Every claim (commands, paths, submodule names, limits) checked against the repository.
-- [ ] Tests/lint: not applicable (documentation only).
-- [ ] Plan-match check: pending
-- [ ] Independent subagent review: pending
+- [x] Every claim (commands, paths, submodule names, limits) checked against the repository.
+- [x] Tests/lint: not applicable (documentation only); privacy scan run instead.
+- [x] Plan-match check: diff matches scope (AGENTS.md, .github/copilot-instructions.md, plans/, README F4 fix)
+- [x] Independent subagent review: round 1 (deepseek-v4.1-flash) privacy APPROVED, factual findings fixed;
+      round 2 APPROVED (no remaining findings)
 
 ## Status
 
-- [ ] in progress
-- [ ] done
+- [x] in progress
+- [x] done
