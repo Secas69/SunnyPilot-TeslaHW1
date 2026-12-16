@@ -255,21 +255,25 @@ class TestSpeedLimitController(unittest.TestCase):
     self.assertFalse(controller.pending)
     self.assertEqual(params.values["SLCPreviousLimit"], 0.0)  # nothing is persisted in test mode
 
-  def test_test_info_does_not_request_experimental_mode(self):
+  def test_test_info_does_not_change_params(self):
     params = make_params(SLCTestInfo=True, SLCFallback=2)
     controller = SpeedLimitController(params)
 
     step(controller, make_sm(self.clock))
 
-    self.assertFalse(params.get_bool("ExperimentalMode"))
+    self.assertNotIn("ExperimentalMode", params.values)
+    self.assertEqual(controller.applied_target, 0.0)
 
-  def test_experimental_fallback_requests_experimental_mode_when_actuating(self):
-    params = make_params(SLCFallback=2)
+  def test_experimental_fallback_steps_aside_for_autospeed(self):
+    # openpilot 1.0 keeps autospeed always on, so the fallback no longer toggles ExperimentalMode
+    params = make_params(SLCFallback=2, SLCPreviousLimit=0.0)
     controller = SpeedLimitController(params)
 
     step(controller, make_sm(self.clock), long_enabled=True)
 
-    self.assertTrue(params.get_bool("ExperimentalMode"))
+    self.assertFalse(controller.active)
+    self.assertEqual(controller.applied_target, 0.0)
+    self.assertNotIn("ExperimentalMode", params.values)
 
   def test_missing_messages_do_not_crash(self):
     """The longitudinal maneuver harness passes a plain dict without the newer services."""

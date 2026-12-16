@@ -13,7 +13,6 @@ import time
 
 from openpilot.common.constants import CV
 from openpilot.common.params import Params
-from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.mapbox import MapboxSpeedLimit
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit_controller.common import (
   CAMERA_MAX_AGE, CONFIRM_DELTA, CONFIRM_SPEED_THRESHOLD, CONFIRM_TIMEOUT, LOOKAHEAD_MIN_SPEED, MAP_MAX_AGE, MIN_LIMIT,
@@ -116,7 +115,6 @@ class SpeedLimitController:
     self._pending_source = SpeedLimitSource.none
     self._pending_since = 0.0
     self._engaged_prev = False
-    self._experimental_requested = False
     self._param_time = -1e9
 
     self._load_params()
@@ -141,7 +139,6 @@ class SpeedLimitController:
     self._pending_target = 0.0
     self._pending_source = SpeedLimitSource.none
     self._pending_since = 0.0
-    self._experimental_requested = False
 
   # ------------------------------------------------------------------ parameters
 
@@ -259,11 +256,9 @@ class SpeedLimitController:
   def _fallback(self, long_enabled: bool) -> tuple[int, float]:
     if self.fallback == Fallback.keep_last and self.previous_limit >= MIN_LIMIT:
       return self.source, self.previous_limit
-    if self.fallback == Fallback.experimental and self.actuating and long_enabled and not self._experimental_requested:
-      # FrogPilot hands the unknown-limit case to experimental mode
-      self._experimental_requested = True
-      cloudlog.info("speed limit controller: no limit known, requesting experimental mode")
-      self.params.put_bool("ExperimentalMode", True)
+    # FrogPilot's experimental fallback used to switch ExperimentalMode on. openpilot 1.0 keeps
+    # autospeed (formerly Experimental Mode) always enabled, so with no known limit the controller
+    # steps aside and the normal end-to-end speed planning decides.
     return SpeedLimitSource.none, 0.0
 
   # ------------------------------------------------------------------ confirmation

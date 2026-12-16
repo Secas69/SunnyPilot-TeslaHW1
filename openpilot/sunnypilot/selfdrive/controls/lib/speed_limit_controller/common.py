@@ -22,6 +22,7 @@ class PriorityMode(IntEnumBase):
 class Fallback(IntEnumBase):
   keep_last = 0
   set_speed = 1
+  # falls back to openpilot's own speed choice; autospeed is always on since openpilot 1.0
   experimental = 2
 
 

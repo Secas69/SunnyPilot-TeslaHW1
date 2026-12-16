@@ -294,7 +294,7 @@ class TestUpload(unittest.TestCase):
     tmp_path = self.tmp_path
     root = tmp_path / "realdata"
     xattrs = FakeXattrs()
-    seg_path, _, _ = make_segment(root, xattrs)
+    make_segment(root, xattrs)
     before = dict(xattrs.store)
     params = base_params(SentryUpload=False)
     session = FakeSession()

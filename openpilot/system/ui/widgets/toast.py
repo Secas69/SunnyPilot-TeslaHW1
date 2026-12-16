@@ -1,5 +1,5 @@
 import time
-import pyray as rl
+import raylib_nb as rl
 from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.wrap_text import wrap_text

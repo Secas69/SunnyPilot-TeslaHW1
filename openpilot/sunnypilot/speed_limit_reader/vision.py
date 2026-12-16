@@ -186,7 +186,7 @@ LIMIT_STATES = ("limit", "none", "unknown")
 # A gantry's LED limit (variable_display with a number; not one that is off) is round too, VARIABLE_DISPLAY_DIAMETER
 # across: 1.4 m, the median of 10 approaches on our drives, from how its box grew with the metres driven.
 # The distance shown is shorter by DISTANCE_LEAD_SECONDS x the speed + DISTANCE_LEAD_METRES. Without it the shown
-# zero came late (Data › Sign distance, 28 signs marked by hand): the frame is already old when it is read, the networks
+# zero came late (Data > Sign distance, 28 signs marked by hand): the frame is already old when it is read, the networks
 # take their time before the message goes, each value stays on the screen for speedvisiond's PERIOD (0.2 s), and the zero
 # a person marks is the frame where the sign leaves the picture, a few metres before the car passes it. 20 signs marked
 # on builds with it (5 Nov 2026) still came about 5 m late at any speed, so the metres went from 1.8 to 6.8.
@@ -215,7 +215,7 @@ ODOMETER_MAX_STEP = 0.1  # seconds: a longer gap between two carState messages a
 # takes it from DEVICE_CAMERAS (a test checks that they agree).
 FOCAL_LENGTHS = {(1344, 760): 1141.5, (1928, 1208): 2648.0, (1164, 874): 910.0}
 
-# The settings the release may change (speed_limits.json "settings", set on the training server's portal, Models › On
+# The settings the release may change (speed_limits.json "settings", set on the training server's portal, Models > On
 # the car): its key, the constant here, its bounds. A key not known, not a number or out of bounds keeps the default.
 SETTINGS = {
   "min_confidence": ("MIN_CONFIDENCE", 0.3, 0.99),
@@ -898,7 +898,7 @@ class SpeedLimitMemory:
     parking = park is not None and self._parking_since is not None and now - self._parking_since >= PARKING_SECONDS
 
     left = road_type in ROAD_KINDS and now - self._road_type_since >= PARKING_EXIT_SECONDS
-    if parking or self.source == "parking" and not left:
+    if parking or (self.source == "parking" and not left):
       # In a car park: its limit (another kind seen long enough inside: its limit), a sign only when lower; the road
       # before is dropped.
       if parking and (self.source != "parking" or self._park_limit(park) != self._park_limit(self._held_park)):
@@ -958,7 +958,7 @@ class SpeedLimitMemory:
     # The scene where no sign gives the limit: out of a car park or with nothing held, the road type's general limit
     # (also where it has none: the motorway in Germany, 0); a limit of the scene follows a new road type held long enough.
     if road_type in ROAD_KINDS and not self._ramp_limit and not road_signs and (
-        self.source in (None, "parking") or self.source == "road" and now - self._road_type_since >= ROAD_TYPE_SECONDS):
+        self.source in (None, "parking") or (self.source == "road" and now - self._road_type_since >= ROAD_TYPE_SECONDS)):
       self._set(self._general(road_type), "road", "road_type")
       return self.speed_limit
     if road_type == "zone30" and self.source == "sign" and not self._ramp_limit and \

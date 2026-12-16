@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 from collections.abc import Callable
 from enum import IntEnum
 
-import pyray as rl
+import raylib_nb as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.sunnypilot.widgets.input_dialog import InputDialogSP
@@ -20,7 +20,7 @@ from openpilot.system.ui.widgets.scroller_tici import Scroller
 # The indices of this list are what SLCPriority1..4 store; the controller maps them onto cereal sources.
 SLC_PRIORITY_SOURCES = [tr("Car"), tr("Map"), tr("Camera"), tr("Navigation")]
 SLC_PRIORITY_MODE_BUTTONS = [tr("Priority Order"), tr("Always Highest"), tr("Always Lowest")]
-SLC_FALLBACK_BUTTONS = [tr("Keep Last Limit"), tr("Set Speed"), tr("Experimental Mode")]
+SLC_FALLBACK_BUTTONS = [tr("Keep Last Limit"), tr("Set Speed"), tr("Autospeed")]
 SLC_OVERRIDE_BUTTONS = [tr("Keep Speed"), tr("Reset To Limit")]
 
 SLC_PRIORITY_MODE_DESCRIPTIONS = [
@@ -31,7 +31,7 @@ SLC_PRIORITY_MODE_DESCRIPTIONS = [
 SLC_FALLBACK_DESCRIPTIONS = [
   tr("Keep Last Limit: Stay on the last known limit, even one from an earlier drive."),
   tr("Set Speed: Drive your own set speed where no limit is known."),
-  tr("Experimental Mode: Let openpilot pick the speed where no limit is known."),
+  tr("Autospeed: Let openpilot pick the speed where no limit is known."),
 ]
 SLC_OVERRIDE_DESCRIPTIONS = [
   tr("Keep Speed: After pressing the gas past the limit, stay at that speed until you disengage or the limit rises."),
