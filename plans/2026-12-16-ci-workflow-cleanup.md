@@ -53,18 +53,22 @@ pushes.
       "pushes and pull requests that only touch `**.md`, `docs/**` or `plans/**` run no workflow").
 - [x] `README.md`: update the "What I did" CI sentence (adds the cereal schema check).
 - [x] First independent review (deepseek-v4.1-flash and glm-5.3-flash), findings fixed, re-review.
-- [ ] Independent review round 3 (final verdict) after the last fixes.
-- [ ] Push `dev` and check the GitHub Actions run (new job, timings, skipped jobs).
-- [ ] Apply the plan and CI commits to `master` (cherry-pick), push `master`, check the run there.
+- [x] Independent review round 3: APPROVED by deepseek-v4.1-flash and glm-5.3-flash.
+- [x] Push `dev`, Actions run 49793742396: `opendbc tests` green (angle steering 2 s, Tesla safety 2 s); the
+      workflow only starts `static analysis`, `unit tests` and `opendbc tests`.
+- [x] Apply the plan and CI commits to `master`, push, run 49795145931 green: `static analysis` and `unit tests`
+      pass, `opendbc tests` passes with the angle step skipped on master's older opendbc pin. The tests.yaml
+      cherry-pick conflicted; the resolution took the dev version of the file unchanged.
 
 ## Verification
 
 - [x] Both workflow files parse and pass `actionlint` 1.7.12 (no syntax or expression errors).
 - [x] Angle steering tests run locally with the repo venv: 81 tests, 1 skipped (the libsafety smoke build
       needs a C compiler and cffi, which the partial local Windows venv lacks).
-- [ ] Tests/lint: no Python code changed. The Tesla safety suite (needs `cc` and `cffi` from the CI venv; the
-      root `uv.lock` pulls `cffi` via `comma-deps-raylib`) and the full unit-test suite are verified by the
-      GitHub Actions run on `dev`, not locally on the Windows workstation.
+- [x] Tests/lint: no Python code changed. Verified by the GitHub Actions runs on `dev` (run 49793742396) and
+      `master` (run 49795145931): the Tesla safety suite passes on both, unit tests and static analysis pass on
+      `master`; on `dev` they fail with exactly the same pre-existing findings as before the change (72 ty
+      diagnostics, 4 codespell hits, 5 failed tests and 6 collection errors).
 - [x] Privacy scan of the changed files: no personal data, no paths outside the repository.
 - [x] Plan-match check: diff touches exactly the files in Scope.
 - [x] Review round 1 (deepseek-v4.1-flash, glm-5.3-flash): findings were (a) `master`'s opendbc pin has no
@@ -79,9 +83,10 @@ pushes.
       raised to 90; (d) this plan updated to the final design.
 - [x] Review round 3: APPROVED by deepseek-v4.1-flash and glm-5.3-flash (hashFiles guard and `cffi` via
       `comma-deps-raylib` verified).
-- [ ] GitHub Actions runs on `dev` and `master` (the second one after cherry-pick).
+- [x] GitHub Actions runs: `dev` run 49793742396 (opendbc tests green, the two known dev failures unchanged),
+      `master` run 49795145931 (all three jobs green), cereal validation green on both pushes.
 
 ## Status
 
-- [ ] in progress
-- [ ] done
+- [x] in progress
+- [x] done
