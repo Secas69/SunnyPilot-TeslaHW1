@@ -103,8 +103,8 @@ class ModelsLayout(Widget):
     self.lagd_toggle = toggle_item_sp(tr("Live Learning Steer Delay"), "", param="LagdToggle")
 
     self._blendful_desc = tr("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear." +
-                             " Yields around obstacles. Not available with the Default model.")
-    self.blendful_toggle = toggle_item_sp(tr("Blendful (Alpha)"), self._blendful_desc, param="Blendful")
+                             " Yields around obstacles. With the Default model, Blendful is not officially supported by the sunnypilot developers.")
+    self.blendful_toggle = toggle_item_sp(tr("Blendful (Alpha)"), self._blendful_desc, callback=self._on_blendful_toggled)
 
     self.camera_offset = option_item_sp(tr("Adjust Camera Offset"), "CameraOffset", -35, 35,
                                         tr("Virtually shift camera's perspective to move model's center to Left(+ values) or Right (- values)"),
@@ -114,6 +114,28 @@ class ModelsLayout(Widget):
     self.items = [self.small_model_item, self.big_model_item, self.cancel_download_item, self.download_item, self.refresh_item, self.clear_cache_item,
                   self.blendful_toggle, self.lane_turn_desire_toggle, self.lane_turn_value_control, self.lagd_toggle, self.delay_control,
                   self.camera_offset]
+
+  def _on_blendful_toggled(self, state: bool):
+    if not state:
+      ui_state.params.put_bool("Blendful", False)
+    elif ui_state.active_runner_tinygrad:
+      ui_state.params.put_bool("Blendful", True)
+    elif ui_state.active_runner_stock:
+      self.blendful_toggle.action_item.set_state(False)
+      dialog = ConfirmDialog(
+        tr("Blendful with the Default (stock) model is not officially supported by the sunnypilot developers. Enable it anyway?"),
+        tr("Enable anyway"),
+        cancel_text=tr("Cancel"),
+        callback=self._on_blendful_warning_result,
+        button_cooldown=1.0,
+      )
+      gui_app.push_widget(dialog)
+    else:
+      self.blendful_toggle.action_item.set_state(False)
+
+  def _on_blendful_warning_result(self, result):
+    if result == DialogResult.CONFIRM:
+      ui_state.params.put_bool("Blendful", True)
 
   def _update_lagd_description(self, lagd_toggle: bool):
     desc = tr("Enable this for the car to learn and adapt its steering response time. Disable to use a fixed steering response time. " +
@@ -332,7 +354,7 @@ class ModelsLayout(Widget):
     self.lane_turn_value_control.set_visible(turn_desire and advanced_controls)
     self.lagd_toggle.action_item.set_state(live_delay)
 
-    blendful_allowed = ui_state.active_runner_tinygrad
+    blendful_allowed = ui_state.active_runner_tinygrad or ui_state.active_runner_stock
     if blendful_allowed:
       self.blendful_toggle.action_item.set_state(ui_state.params.get_bool("Blendful"))
       self.blendful_toggle.action_item.set_enabled(True)
@@ -341,7 +363,7 @@ class ModelsLayout(Widget):
       self.blendful_toggle.action_item.set_enabled(False)
 
     blendful_desc = self._blendful_desc if blendful_allowed else \
-      f"<b>{tr('Select a non-Default model to use Blendful.')}</b><br><br>{self._blendful_desc}"
+      f"<b>{tr('Blendful is not available with the active model.')}</b><br><br>{self._blendful_desc}"
     if self.blendful_toggle.description != blendful_desc:
       self.blendful_toggle.set_description(blendful_desc)
       self.blendful_toggle.show_description(not blendful_allowed)

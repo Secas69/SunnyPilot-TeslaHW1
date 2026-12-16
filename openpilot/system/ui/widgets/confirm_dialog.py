@@ -1,3 +1,4 @@
+import time
 import raylib_nb as rl
 from collections.abc import Callable
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -18,7 +19,8 @@ BACKGROUND_COLOR = rl.Color(27, 27, 27, 255)
 
 
 class ConfirmDialog(Widget):
-  def __init__(self, text: str, confirm_text: str, cancel_text: str | None = None, rich: bool = False, callback: Callable[[DialogResult], None] | None = None):
+  def __init__(self, text: str, confirm_text: str, cancel_text: str | None = None, rich: bool = False, callback: Callable[[DialogResult], None] | None = None,
+               button_cooldown: float = 0.0):
     super().__init__()
     if cancel_text is None:
       cancel_text = tr("Cancel")
@@ -29,7 +31,11 @@ class ConfirmDialog(Widget):
     self._rich = rich
     self._callback = callback
     self._cancel_text = cancel_text
+    self._cooldown_until = time.monotonic() + max(0.0, button_cooldown)
     self._scroller = Scroller([self._html_renderer], line_separator=False, spacing=0)
+
+  def _buttons_ready(self) -> bool:
+    return time.monotonic() >= self._cooldown_until
 
   def set_text(self, text):
     if not self._rich:
@@ -38,11 +44,15 @@ class ConfirmDialog(Widget):
       self._html_renderer.parse_html_content(text)
 
   def _cancel_button_callback(self):
+    if not self._buttons_ready():
+      return
     gui_app.pop_widget()
     if self._callback:
       self._callback(DialogResult.CANCEL)
 
   def _confirm_button_callback(self):
+    if not self._buttons_ready():
+      return
     gui_app.pop_widget()
     if self._callback:
       self._callback(DialogResult.CONFIRM)
@@ -74,9 +84,13 @@ class ConfirmDialog(Widget):
       self._html_renderer.set_rect(html_rect)
       self._scroller.render(text_rect)
 
-    if rl.is_key_pressed(rl.KeyboardKey.KEY_ENTER):
+    buttons_ready = self._buttons_ready()
+    self._confirm_button.set_enabled(buttons_ready)
+    self._cancel_button.set_enabled(buttons_ready)
+
+    if buttons_ready and rl.is_key_pressed(rl.KeyboardKey.KEY_ENTER):
       self._confirm_button_callback()
-    elif rl.is_key_pressed(rl.KeyboardKey.KEY_ESCAPE):
+    elif buttons_ready and rl.is_key_pressed(rl.KeyboardKey.KEY_ESCAPE):
       self._cancel_button_callback()
 
     if self._cancel_text:

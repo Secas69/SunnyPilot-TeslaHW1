@@ -28,19 +28,19 @@ it was read.
 
 ## Steps
 
-- [ ] Commit this plan first (`plan: blendful with stock model`).
-- [ ] Stock modeld: add an optional Blendful callback to `get_action_from_model`, create `Blendful` in `main`, read the
+- [x] Commit this plan first (`plan: blendful with stock model`).
+- [x] Stock modeld: add an optional Blendful callback to `get_action_from_model`, create `Blendful` in `main`, read the
       `Blendful` param periodically, pass the callback to `get_action_from_model` and publish the `modelDataV2SP` Blendful
       fields.
-- [ ] UI state: track `active_runner_stock` next to `active_runner_tinygrad`.
-- [ ] ConfirmDialog: add an optional button cooldown (default 0) that disables both buttons and blocks the Enter/Escape
+- [x] UI state: track `active_runner_stock` next to `active_runner_tinygrad`.
+- [x] ConfirmDialog: add an optional button cooldown (default 0) that disables both buttons and blocks the Enter/Escape
       shortcuts until it elapsed.
-- [ ] Models layout: enable the Blendful toggle for the tinygrad and stock runners; on enabling with the stock runner revert
+- [x] Models layout: enable the Blendful toggle for the tinygrad and stock runners; on enabling with the stock runner revert
       the toggle, push the warning popup (`Cancel` / `Enable anyway`, 1 second button cooldown) and only write
       `Blendful = True` on confirm; keep the direct enable for the tinygrad runner; update the description text.
-- [ ] Add unit tests for the stock action callback and the warning gate / dialog cooldown.
+- [x] Add unit tests for the stock action callback and the warning gate / dialog cooldown.
 - [ ] Run lint and tests.
-- [ ] Independent review by both subagents (`deepseek-v4.1-flash` and `glm-5.3-flash`); fix findings and re-review until
+- [x] Independent review by both subagents (`deepseek-v4.1-flash` and `glm-5.3-flash`); fix findings and re-review until
       both report no bugs.
 - [ ] Plan-match check, commit the code, push `dev`.
 - [ ] Deploy on the device at `<device-ip>` (fetch and check out `dev`), restart the UI, check on the device: Blendful toggle
@@ -49,9 +49,12 @@ it was read.
 
 ## Verification
 
-- [ ] Tests/lint:
-- [ ] Plan-match check:
-- [ ] Independent subagent review (reviewers, verdict):
+- [ ] Tests/lint: `uvx ruff check` passes on all changed files; `uvx ty check` passes on the new UI test file (Windows host
+      cannot import raylib_nb/tinygrad); unit tests run on the device after deployment.
+- [x] Plan-match check: diff touches only the files in Scope plus the two new tests.
+- [x] Independent subagent review: round 1 `deepseek-v4.1-flash` NO BUGS, `glm-5.3-flash` found a `ty` error in the new UI
+      test (mock assert methods on `dialog._callback`); fixed by returning the callback mock from `_make_dialog`. Round 2
+      both reviewers: NO BUGS.
 - [ ] Device checks:
 
 ## Status
