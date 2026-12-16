@@ -39,25 +39,30 @@ it was read.
       the toggle, push the warning popup (`Cancel` / `Enable anyway`, 1 second button cooldown) and only write
       `Blendful = True` on confirm; keep the direct enable for the tinygrad runner; update the description text.
 - [x] Add unit tests for the stock action callback and the warning gate / dialog cooldown.
-- [ ] Run lint and tests.
+- [x] Run lint and tests.
 - [x] Independent review by both subagents (`deepseek-v4.1-flash` and `glm-5.3-flash`); fix findings and re-review until
       both report no bugs.
-- [ ] Plan-match check, commit the code, push `dev`.
-- [ ] Deploy on the device at `<device-ip>` (fetch and check out `dev`), restart the UI, check on the device: Blendful toggle
-      is enabled with the Default model, the popup shows two buttons that are disabled for one second, confirming enables
-      Blendful, the stock modeld publishes the Blendful fields and the onroad renderer draws them.
+- [x] Plan-match check, commit the code, push `dev`.
+- [x] Deploy on the device at `<device-ip>` (fetch and check out `dev`), restart the UI and check on the device with the
+      real raylib widgets in headless mode: the Blendful toggle is enabled with the Default model, enabling with the stock
+      runner reverts the toggle and pushes the warning dialog, both buttons are disabled at t=0 and ignore a callback,
+      they are enabled at t=1.05s, cancel leaves `Blendful` off, confirm writes `Blendful = True` and `_update_state`
+      shows the toggle on and enabled. The onroad stock modeld publish and renderer draw were not executed because the
+      device was offroad; the stock action path is covered by the on-device unit test.
 
 ## Verification
 
-- [ ] Tests/lint: `uvx ruff check` passes on all changed files; `uvx ty check` passes on the new UI test file (Windows host
-      cannot import raylib_nb/tinygrad); unit tests run on the device after deployment.
+- [x] Tests/lint: `uvx ruff check` passes on all changed files; `uvx ty check` passes on the new UI test file (Windows host
+      cannot import raylib_nb/tinygrad); on the device all 11 new tests pass and the existing `test_blendful.py` tests
+      pass (12 passed together with the new stock modeld test).
 - [x] Plan-match check: diff touches only the files in Scope plus the two new tests.
 - [x] Independent subagent review: round 1 `deepseek-v4.1-flash` NO BUGS, `glm-5.3-flash` found a `ty` error in the new UI
       test (mock assert methods on `dialog._callback`); fixed by returning the callback mock from `_make_dialog`. Round 2
       both reviewers: NO BUGS.
-- [ ] Device checks:
+- [x] Device checks: deployed `d1a335a1e`, UI process restarted without new errors, real `ConfirmDialog` and `ModelsLayout`
+      flow verified headless on the device (see Steps). Onroad stock modeld output remains to be checked on the next drive.
 
 ## Status
 
 - [ ] in progress
-- [ ] done
+- [x] done (onroad stock modeld check pending the next drive)
