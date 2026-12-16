@@ -47,7 +47,8 @@ fix the broken test harness of `sentry/tests/test_process_config.py`.
       `FakeParams(Params)` in the sentry and dashcam `test_process_config.py`; non-None sort key helpers in
       `dashcam/tests/test_selection.py`.
 - [x] Independent review rounds (deepseek-v4.1-flash and glm-5.3-flash), fix findings, re-review.
-- [ ] Commit, push `dev`, verify the GitHub Actions run (static analysis and unit tests green).
+- [x] Commit, push `dev`, verify the GitHub Actions run: run 49803001995 green (`static analysis`,
+      `unit tests`, `opendbc tests`), cereal validation run 49803000829 green.
 
 ## Verification
 
@@ -68,9 +69,11 @@ fix the broken test harness of `sentry/tests/test_process_config.py`.
       into the single test that uses it. Accepted without change: `assertAlmostEqual` places=7 (float64 data),
       opt-in `use_shm_root` helper, ty ignore comments, bare `assert` in untouched helpers.
 - [x] Independent subagent review round 2 (deepseek-v4.1-flash, glm-5.3-flash): APPROVED, no bugs.
-- [ ] GitHub Actions run on `dev`: `static analysis` and `unit tests` green.
+- [x] GitHub Actions run on `dev` (run 49803001995): `static analysis` green, `unit tests` green (1952 passed,
+      52 skipped, 1 xfailed, 0 failed, 0 collection errors - 112 more tests than before), `opendbc tests` green,
+      `cereal validation` green.
 
 ## Status
 
-- [ ] in progress
-- [ ] done
+- [x] in progress
+- [x] done
