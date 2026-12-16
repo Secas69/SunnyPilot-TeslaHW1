@@ -29,7 +29,8 @@ from msgq.visionipc import VisionIpcClient, VisionBuf
 from opendbc.car.car_helpers import get_demo_car_params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
-from openpilot.common.hardware.usb import cable_connected
+from openpilot.common.hardware.usb import cable_connected, usb_host_connected
+from openpilot.selfdrive.modeld.chestnut_link import wait_for_stable_chestnut
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
@@ -267,7 +268,7 @@ def main(demo=False):
   cloudlog.bind(daemon=PROCESS_NAME)
   setproctitle(PROCESS_NAME)
 
-  CHESTNUT = _find_driving_pkl(get_active_bundle(chestnut=True)) is not None and (chestnut_present() or cable_connected())
+  CHESTNUT = _find_driving_pkl(get_active_bundle(chestnut=True)) is not None and (chestnut_present() or (cable_connected() and not usb_host_connected()))
   if CHESTNUT:
     from tinygrad.runtime.ops_amd import AMDDevice
     AMDDevice.wait_timeout_ms = 3000
@@ -306,36 +307,39 @@ def main(demo=False):
   cloudlog.warning("loading model")
   st = time.monotonic()
 
-  model = None
+  # Load the small model synchronously first so modeld starts publishing immediately; the chestnut
+  # big model, if CHESTNUT, loads in the background and hot-swaps in once/if it is ready.
+  model = ModelState(cam_w=cam_w, cam_h=cam_h, chestnut=False)
+  small_model = model
+  cloudlog.warning(f"small model loaded in {time.monotonic() - st:.1f}s, modeld starting")
+
+  big_model_ready = threading.Event()
+  big_model_holder: list = [None]  # [ModelState | None] once load_big() finishes
+  load_big_start = time.monotonic()
+  big_model_checked = not CHESTNUT  # nothing to adopt/report if chestnut was never available
+  big_model_timed_out = False
   if CHESTNUT:
-    big_model = None
     def load_big():
-      nonlocal big_model
+      # run the background load as a normal non-realtime thread on any core (cache copy-in stalls
+      # under the driving thread's SCHED_FIFO 54 / core pin)
+      try:
+        os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+        os.sched_setaffinity(0, range(os.cpu_count() or 1))
+      except (AttributeError, OSError):
+        cloudlog.exception("failed to drop realtime scheduling for big model load")
       try:
         wait_for_chestnut()
+        if not wait_for_stable_chestnut():
+          raise RuntimeError("chestnut PCIe link not ready")
         m = ModelState(cam_w=cam_w, cam_h=cam_h, chestnut=True)
         m.warmup()
-        big_model = m
+        big_model_holder[0] = m
       except Exception:
         cloudlog.exception("chestnut load failed")
-    loader = threading.Thread(target=load_big, daemon=True)
-    loader.start()
-    loader.join(BIG_MODEL_TIMEOUT)
-    model = big_model
-    if model is None and not params.get_bool("ChestnutRetry"):
-      # a crank can cut the chestnut power during the load, retry once with an onroad cycle
-      cloudlog.error("big model load failed, cycling onroad to retry")
-      params.put_bool("ChestnutRetry", True)
-      params.put_bool("OnroadCycleRequested", True)
-    else:
-      params.put_bool("ChestnutActive", model is not None)
-
-  small_model = ModelState(cam_w=cam_w, cam_h=cam_h, chestnut=False) if model is None or CHESTNUT else None
-  if model is None:
-    model = small_model
-  params.put_bool("ChestnutLoading", False)
-  assert model is not None
-  cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
+      finally:
+        params.put_bool("ChestnutLoading", False)
+        big_model_ready.set()
+    threading.Thread(target=load_big, daemon=True).start()
 
   config_realtime_process(7, 54)
 
@@ -346,7 +350,7 @@ def main(demo=False):
                   "carControl", "controlsState", "lateralDelay"])
 
   publish_state = PublishState()
-  chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
+  chestnut_state = ChestnutGpuState(pm, False) if CHESTNUT else None
 
   # setup filter to track dropped frames
   frame_dropped_filter = FirstOrderFilter(0., 10., 1. / model.constants.MODEL_FREQ)
@@ -416,6 +420,35 @@ def main(demo=False):
       buf_extra = buf_main
       meta_extra = meta_main
 
+    if not big_model_checked:
+      if big_model_ready.is_set():
+        big_model_checked = True
+        big = big_model_holder[0]
+        if big is not None:
+          model = big
+          long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
+          desire_frames = [q.shape[0] for name, q in model.adapter.input_queues.items() if 'desire' in name]
+          if desire_frames:
+            DH.turn_repulse = min(desire_frames) - 2
+          if chestnut_state is not None:
+            chestnut_state.big = True
+          params.put_bool("ChestnutActive", True)
+          params.remove("ChestnutModelError")
+        else:
+          params.put_bool("ChestnutModelError", True)
+          params.put_bool("ChestnutActive", False)
+          if not params.get_bool("ChestnutRetry"):
+            # a crank can cut the chestnut power during the load, retry once with an onroad cycle
+            cloudlog.error("big model load failed, cycling onroad to retry")
+            params.put_bool("ChestnutRetry", True)
+            params.put_bool("OnroadCycleRequested", True)
+        params.put_bool("ChestnutLoading", False)
+      elif not big_model_timed_out and time.monotonic() - load_big_start > BIG_MODEL_TIMEOUT:
+        big_model_timed_out = True
+        cloudlog.error(f"big model still loading after {BIG_MODEL_TIMEOUT}s; driving on small model, will adopt big if it finishes")
+        params.put_bool("ChestnutModelError", True)
+        params.put_bool("ChestnutActive", False)
+
     sm.update(0)
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
@@ -479,14 +512,16 @@ def main(demo=False):
 
     mt1 = time.perf_counter()
     try:
-      send_chestnut = (chestnut_state is not None and
+      send_chestnut = (chestnut_state is not None and big_model_ready.is_set() and
                        run_count % round(model.constants.MODEL_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
       model_output = model.run(bufs, transforms, inputs, chestnut_state.send if send_chestnut else None)
     except Exception:
       if not model.chestnut:
         raise
       cloudlog.exception("big model failed, fall back to small")
+      params.put_bool("ChestnutModelError", True)
       params.put_bool("ChestnutActive", False)
+      params.put_bool("ChestnutLoading", False)
       assert small_model is not None
       model = small_model
       if chestnut_state is not None:

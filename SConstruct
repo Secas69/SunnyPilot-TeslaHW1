@@ -58,8 +58,14 @@ assert arch in [
   "Darwin",       # macOS arm64 (x86 not supported)
 ]
 
-pkg_names = ['acados', 'capnproto', 'ffmpeg', 'json11', 'libusb', 'ncurses', 'zstd']
+pkg_names = ['acados', 'capnproto', 'ffmpeg', 'json11', 'ncurses', 'zstd']
 pkgs = [importlib.import_module(name) for name in pkg_names]
+# libusb headers/libs come from comma-deps-libusb when installed (AGNOS 20.8 no longer ships
+# the system development headers); fall back to the system libusb when the package is missing
+try:
+  pkgs.append(importlib.import_module('libusb'))
+except ImportError:
+  pass
 acados = pkgs[pkg_names.index('acados')]
 ffmpeg = pkgs[pkg_names.index('ffmpeg')]
 ffmpeg_libs = ['avformat', 'avcodec', 'swresample', 'avutil']

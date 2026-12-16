@@ -320,6 +320,8 @@ def main(demo=False):
         cloudlog.exception("failed to drop realtime scheduling for big model load")
       try:
         wait_for_chestnut()
+        if not wait_for_stable_chestnut():
+          raise RuntimeError("chestnut PCIe link not ready")
         m = ModelState(cam_w, cam_h, True)
         cloudlog.warning(f"big model constructed in {time.monotonic() - load_big_start:.1f}s, warming up")
         m.warmup()

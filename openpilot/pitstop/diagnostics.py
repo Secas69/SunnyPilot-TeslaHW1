@@ -22,7 +22,7 @@ class DiagnosticMixin:
   _read_swaglog: Callable[..., Any]
 
   def _get_car_list(self) -> dict:
-    car_list_path = os.path.join(BASEDIR, "sunnypilot", "selfdrive", "car", "car_list.json")
+    car_list_path = os.path.join(BASEDIR, "openpilot", "sunnypilot", "selfdrive", "car", "car_list.json")
     try:
       with open(car_list_path) as f:
         return json.load(f)
@@ -138,9 +138,11 @@ class DiagnosticMixin:
               'ignition_line': bool(ps.ignitionLine),
               'ignition_can': bool(ps.ignitionCan),
               'panda_type': str(ps.pandaType).split('.')[-1] if ps.pandaType else None,
-              'serial': str(ps.serial) if ps.serial else None,
+              # PandaState has no serial or temperature fields; keep the keys for the UI
+              'serial': None,
               'voltage': ps.voltage,
-              'temperature': ps.ambientTemp,
+              'current': ps.current,
+              'temperature': None,
               'faults': list(ps.faults) if ps.faults else [],
             }
             panda_states.append(ps_dict)

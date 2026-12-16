@@ -6,6 +6,9 @@
 
 #include "common/swaglog.h"
 
+// bounded retries so a persistent USB error cannot spin while holding hw_lock
+static constexpr int USB_ERROR_RETRIES = 5;
+
 static libusb_context *init_usb_ctx() {
   libusb_context *context = nullptr;
   int err = libusb_init(&context);
@@ -38,11 +41,18 @@ PandaUsbHandle::PandaUsbHandle(std::string serial) : PandaCommsHandle(serial) {
     libusb_get_device_descriptor(dev_list[i], &desc);
     if (desc.idVendor == 0x3801 && desc.idProduct == 0xddcc) {
       int ret = libusb_open(dev_list[i], &dev_handle);
-      if (dev_handle == NULL || ret < 0) { goto fail; }
+      if (dev_handle == NULL || ret < 0) {
+        dev_handle = NULL;
+        continue;
+      }
 
       unsigned char desc_serial[26] = { 0 };
       ret = libusb_get_string_descriptor_ascii(dev_handle, desc.iSerialNumber, desc_serial, std::size(desc_serial));
-      if (ret < 0) { goto fail; }
+      if (ret < 0) {
+        libusb_close(dev_handle);
+        dev_handle = NULL;
+        continue;
+      }
 
       hw_serial = std::string((char *)desc_serial, ret);
       if (serial.empty() || serial == hw_serial) {
@@ -113,12 +123,12 @@ std::vector<std::string> PandaUsbHandle::list() {
     if (desc.idVendor == 0x3801 && desc.idProduct == 0xddcc) {
       libusb_device_handle *handle = NULL;
       int ret = libusb_open(device, &handle);
-      if (ret < 0) { goto finish; }
+      if (ret < 0 || handle == NULL) { continue; }
 
       unsigned char desc_serial[26] = { 0 };
       ret = libusb_get_string_descriptor_ascii(handle, desc.iSerialNumber, desc_serial, std::size(desc_serial));
       libusb_close(handle);
-      if (ret < 0) { goto finish; }
+      if (ret < 0) { continue; }
 
       serials.push_back(std::string((char *)desc_serial, ret));
     }
@@ -148,10 +158,17 @@ int PandaUsbHandle::control_write(uint8_t bRequest, uint16_t wValue, uint16_t wI
     return LIBUSB_ERROR_NO_DEVICE;
   }
 
+  int retries = 0;
   std::lock_guard lk(hw_lock);
   do {
     err = libusb_control_transfer(dev_handle, bmRequestType, bRequest, wValue, wIndex, NULL, 0, timeout);
-    if (err < 0) handle_usb_issue(err, __func__);
+    if (err < 0) {
+      handle_usb_issue(err, __func__);
+      if (++retries >= USB_ERROR_RETRIES) {
+        comms_healthy = false;
+        break;
+      }
+    }
   } while (err < 0 && connected);
 
   return err;
@@ -165,10 +182,17 @@ int PandaUsbHandle::control_read(uint8_t bRequest, uint16_t wValue, uint16_t wIn
     return LIBUSB_ERROR_NO_DEVICE;
   }
 
+  int retries = 0;
   std::lock_guard lk(hw_lock);
   do {
     err = libusb_control_transfer(dev_handle, bmRequestType, bRequest, wValue, wIndex, data, wLength, timeout);
-    if (err < 0) handle_usb_issue(err, __func__);
+    if (err < 0) {
+      handle_usb_issue(err, __func__);
+      if (++retries >= USB_ERROR_RETRIES) {
+        comms_healthy = false;
+        break;
+      }
+    }
   } while (err < 0 && connected);
 
   return err;
@@ -182,6 +206,7 @@ int PandaUsbHandle::bulk_write(unsigned char endpoint, unsigned char* data, int 
     return 0;
   }
 
+  int retries = 0;
   std::lock_guard lk(hw_lock);
   do {
     // Try sending can messages. If the receive buffer on the panda is full it will NAK
@@ -193,6 +218,10 @@ int PandaUsbHandle::bulk_write(unsigned char endpoint, unsigned char* data, int 
       break;
     } else if (err != 0 || length != transferred) {
       handle_usb_issue(err, __func__);
+      if (err != 0 && ++retries >= USB_ERROR_RETRIES) {
+        comms_healthy = false;
+        break;
+      }
     }
   } while (err != 0 && connected);
 
@@ -207,6 +236,7 @@ int PandaUsbHandle::bulk_read(unsigned char endpoint, unsigned char* data, int l
     return 0;
   }
 
+  int retries = 0;
   std::lock_guard lk(hw_lock);
 
   do {
@@ -217,8 +247,13 @@ int PandaUsbHandle::bulk_read(unsigned char endpoint, unsigned char* data, int l
     } else if (err == LIBUSB_ERROR_OVERFLOW) {
       comms_healthy = false;
       LOGE_100("overflow got 0x%x", transferred);
+      break;
     } else if (err != 0) {
       handle_usb_issue(err, __func__);
+      if (++retries >= USB_ERROR_RETRIES) {
+        comms_healthy = false;
+        break;
+      }
     }
 
   } while (err != 0 && connected);
