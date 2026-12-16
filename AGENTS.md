@@ -48,8 +48,8 @@ overrides these rules; everything else here applies on both branches (`master` a
 - User-supplied tokens (e.g. the optional Mapbox token) live in device parameters at runtime; they are
   never written to code, tests, logs, docs or commits.
 - Scan `git diff` for these patterns before every commit.
-- Driving-fix evidence that `docs/AI_POLICY.md` asks for (dongle ID, route logs) goes into the PR or issue
-  text only, never into a committed file or commit message.
+- Driving-fix evidence (dongle ID, route logs) goes into the PR or issue text only, never into a committed
+  file or commit message.
 
 ### 2. Plan first and commit the plan
 
@@ -134,9 +134,10 @@ overrides these rules; everything else here applies on both branches (`master` a
 - Commit messages: `<area>: <imperative summary>`, then a body explaining what and why. Examples of areas:
   `slc:`, `angle steering:`, `dashcam:`, `sentry:`, `docs:`, `ci:`, `plan:`, `README:`, `opendbc:`,
   `tools/op:`.
-- AI-assisted commits add an `Assisted-by: <tool/model>` trailer (see `docs/AI_POLICY.md`). Follow the AI
-  policy: understand and test what you submit, no AI-generated images/videos/diagrams in issues or PRs,
-  PR texts explain why rather than listing the diff.
+- AI-assisted commits add an `Assisted-by: <tool/model>` trailer (repository convention for agents;
+  `docs/AI_POLICY.md` makes it optional for human contributors).
+- Follow `docs/AI_POLICY.md`: no AI-generated images, diagrams or videos in issues or PRs - if a picture is
+  needed, make a Paint sketch instead.
 - Never commit generated artifacts, caches, logs, build output or stray temp files.
 - Documentation: update the README "Ai summary of everything below" section (bold lead-ins: What this
   fork is / Where everything comes from / What I did / How it works) when features or sources change.
