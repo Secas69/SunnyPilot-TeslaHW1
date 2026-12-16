@@ -1,0 +1,60 @@
+# Blendful with the Default (stock) model
+
+Date: 2026-12-16
+Branches: dev
+
+## Goal
+
+Blendful works with the Default (stock) model as well as with custom tinygrad models. Enabling Blendful while the Default
+model is active first shows a confirmation popup that warns the user that this combination is not intended by the sunnypilot
+developers. The popup has two buttons and both buttons ignore input for one second so the warning cannot be dismissed before
+it was read.
+
+## Scope
+
+- `openpilot/selfdrive/modeld/modeld.py`: run the Blendful lane-centering correction in the stock modeld action path and
+  publish the `modelDataV2SP.blendful*` fields, matching `openpilot/sunnypilot/modeld_v2/modeld.py`.
+- `openpilot/selfdrive/ui/sunnypilot/ui_state.py`: expose whether the launched runner is the stock runner.
+- `openpilot/selfdrive/ui/sunnypilot/layouts/settings/models.py`: allow the Blendful toggle for the stock runner, intercept
+  enabling it with the warning dialog, update the Blendful description text.
+- `openpilot/system/ui/widgets/confirm_dialog.py`: optional button cooldown for `ConfirmDialog` (buttons disabled and
+  Enter/Escape blocked until the cooldown elapsed).
+- Tests: `openpilot/selfdrive/modeld/tests/test_modeld_blendful.py` (stock action path applies the Blendful callback),
+  `openpilot/selfdrive/ui/sunnypilot/tests/test_blendful_stock_warning.py` (warning gate and dialog cooldown behavior).
+- Submodules: none.
+- Out of scope: the mici (small-screen UI) keeps the custom-model-only gate, the sunnylink settings page capability gate is
+  unchanged, no changes to `openpilot/sunnypilot/modeld_v2/` and no changes to the Blendful math. Switching an already
+  enabled Blendful from a custom model to the Default model keeps it enabled without a second prompt.
+
+## Steps
+
+- [ ] Commit this plan first (`plan: blendful with stock model`).
+- [ ] Stock modeld: add an optional Blendful callback to `get_action_from_model`, create `Blendful` in `main`, read the
+      `Blendful` param periodically, pass the callback to `get_action_from_model` and publish the `modelDataV2SP` Blendful
+      fields.
+- [ ] UI state: track `active_runner_stock` next to `active_runner_tinygrad`.
+- [ ] ConfirmDialog: add an optional button cooldown (default 0) that disables both buttons and blocks the Enter/Escape
+      shortcuts until it elapsed.
+- [ ] Models layout: enable the Blendful toggle for the tinygrad and stock runners; on enabling with the stock runner revert
+      the toggle, push the warning popup (`Cancel` / `Enable anyway`, 1 second button cooldown) and only write
+      `Blendful = True` on confirm; keep the direct enable for the tinygrad runner; update the description text.
+- [ ] Add unit tests for the stock action callback and the warning gate / dialog cooldown.
+- [ ] Run lint and tests.
+- [ ] Independent review by both subagents (`deepseek-v4.1-flash` and `glm-5.3-flash`); fix findings and re-review until
+      both report no bugs.
+- [ ] Plan-match check, commit the code, push `dev`.
+- [ ] Deploy on the device at `<device-ip>` (fetch and check out `dev`), restart the UI, check on the device: Blendful toggle
+      is enabled with the Default model, the popup shows two buttons that are disabled for one second, confirming enables
+      Blendful, the stock modeld publishes the Blendful fields and the onroad renderer draws them.
+
+## Verification
+
+- [ ] Tests/lint:
+- [ ] Plan-match check:
+- [ ] Independent subagent review (reviewers, verdict):
+- [ ] Device checks:
+
+## Status
+
+- [ ] in progress
+- [ ] done
