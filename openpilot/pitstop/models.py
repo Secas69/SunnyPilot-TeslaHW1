@@ -15,7 +15,13 @@ from openpilot.selfdrive.modeld.helpers import chestnut_compiled
 logger = logging.getLogger("pitstop")
 
 
+from typing import Any
+from openpilot.common.params import Params
 class ModelMixin:
+  params: Params
+  _device_state: Any
+  _chestnut_state: Any
+  _model_state: Any
 
   def _require_offroad(self):
     if not self.params.get_bool("IsOffroad"):

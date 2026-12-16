@@ -49,7 +49,26 @@ SwaggerUIBundle({
 </html>"""
 
 
+from collections.abc import Callable
 class HandlerMixin:
+  params: Params
+  _diag: Any
+  _gps_location: Any
+  _calibration: Any
+  _device_state: Any
+  _speed_data: dict
+  _cockpit_data: dict
+  _chestnut_state: Any
+  _chestnut_state_valid: bool | None
+  _is_engaged: bool
+  _static_version: str
+  _can_handler: Any
+  _param_to_str: Callable[..., Any]
+  _smart_put: Callable[..., Any]
+  _read_journal: Callable[..., Any]
+  _read_crashes: Callable[..., Any]
+  _read_pitstop: Callable[..., Any]
+  _read_swaglog: Callable[..., Any]
 
   async def handle_diag(self, request):
     if self._diag is None:

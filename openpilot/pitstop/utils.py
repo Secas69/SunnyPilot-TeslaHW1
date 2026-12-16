@@ -10,7 +10,9 @@ from .constants import STATIC_DIR
 logger = logging.getLogger("pitstop")
 
 
+from openpilot.common.params import Params
 class UtilMixin:
+  params: Params
 
   @staticmethod
   def _hash_static():
@@ -24,8 +26,7 @@ class UtilMixin:
         pass
     return h.hexdigest()[:8]
 
-  @staticmethod
-  def _param_to_str(raw) -> str:
+  def _param_to_str(self, raw) -> str:
     if isinstance(raw, bool):
       return "1" if raw else "0"
     if isinstance(raw, bytes):

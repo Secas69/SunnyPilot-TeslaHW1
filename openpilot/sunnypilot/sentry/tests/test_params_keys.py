@@ -33,6 +33,7 @@ class TestParamsKeys(unittest.TestCase):
     for key, tokens in REQUIRED.items():
       match = re.search(r'\{"' + re.escape(key) + r'",\s*\{([^}]*)\}\}', content)
       self.assertIsNotNone(match, f"missing param {key}")
+      assert match is not None
       entry = match.group(1)
       for token in tokens:
         self.assertIn(token, entry, f"{key} missing {token}: {entry}")

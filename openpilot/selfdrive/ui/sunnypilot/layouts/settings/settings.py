@@ -65,9 +65,9 @@ OP.PanelType = PanelType  # type: ignore[assignment] # ty: ignore[invalid-assign
 # (param, panel, fallback panel): the panel only exists while the param is true; turning it off
 # rebuilds the sidebar and moves the user back to the fallback panel.
 PANEL_GATES = (
-  ("SLCEnabled", OP.PanelType.SPEED_LIMIT_CONTROLLER, OP.PanelType.CRUISE),
-  ("DashcamUpload", OP.PanelType.DASHCAM, OP.PanelType.DEVICE),
-  ("SentryEnabled", OP.PanelType.SENTRY, OP.PanelType.DEVICE),
+  ("SLCEnabled", PanelType.SPEED_LIMIT_CONTROLLER, PanelType.CRUISE),
+  ("DashcamUpload", PanelType.DASHCAM, PanelType.DEVICE),
+  ("SentryEnabled", PanelType.SENTRY, PanelType.DEVICE),
 )
 
 
@@ -201,12 +201,12 @@ class SettingsLayoutSP(OP.SettingsLayout):
 
   def _panel_visible(self, panel_type) -> bool:
     # the FrogPilot speed limit controller panel only exists while its master switch is on
-    if panel_type == OP.PanelType.SPEED_LIMIT_CONTROLLER:
+    if panel_type == PanelType.SPEED_LIMIT_CONTROLLER:
       return ui_state.params.get_bool("SLCEnabled")
     # the dashcam panel only exists while its master switch is on
-    if panel_type == OP.PanelType.DASHCAM:
+    if panel_type == PanelType.DASHCAM:
       return ui_state.params.get_bool("DashcamUpload")
-    if panel_type == OP.PanelType.SENTRY:
+    if panel_type == PanelType.SENTRY:
       return ui_state.params.get_bool("SentryEnabled")
     return True
 

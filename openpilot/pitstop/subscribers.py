@@ -6,7 +6,14 @@ from openpilot.cereal import messaging
 logger = logging.getLogger("pitstop")
 
 
+from typing import Any
 class SubscriberMixin:
+  _running: bool
+  _calibration: Any
+  _cockpit_data: dict
+  _diag: Any
+  _is_engaged: bool
+  _speed_data: dict
 
   def _subscriber_loop(self, topic, attr, field):
     logger.info(f"[LOOP] {topic} subscriber started")

@@ -8,7 +8,9 @@ from aiohttp import web
 logger = logging.getLogger("pitstop")
 
 
+from openpilot.common.params import Params
 class SentryMixin:
+  params: Params
 
   def _decode_param(self, value):
     if isinstance(value, bytes):

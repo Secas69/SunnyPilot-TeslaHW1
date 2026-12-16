@@ -391,6 +391,7 @@ class SentryUploader:
 
   # ----- requests -----
   def _request_legacy_upload_urls(self, paths: list[str]) -> list[tuple[str | None, dict[str, str]]]:
+    assert self.session is not None
     assert self.profile is not None
     profile = self.profile
     url = legacy_upload_url(profile.host, self.dongle_id)
@@ -432,6 +433,7 @@ class SentryUploader:
     return entries
 
   def _request_upload_urls(self, paths: list[str]) -> list[tuple[str | None, dict[str, str]]] | None:
+    assert self.session is not None
     if self.profile is None:
       self.last_error = "no backend profile"
       return None
@@ -531,6 +533,7 @@ class SentryUploader:
   # ----- segment upload -----
   def _upload_segment(self, name: str, route_id: str, seg_index: int,
                       segment_path: str, pending: list[tuple[str, str]]) -> None:
+    assert self.session is not None
     patched_path: str | None = None
 
     qlog_pending = any(filename == "qlog.zst" for filename, _ in pending)

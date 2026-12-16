@@ -12,7 +12,9 @@ from .constants import PITSTOP_DATA_DIR
 logger = logging.getLogger("pitstop")
 
 
+from openpilot.common.params import Params
 class OsmMixin:
+  params: Params
 
   def _osm_get_cache_path(self, name: str) -> str:
     return os.path.join(PITSTOP_DATA_DIR, f"osm_{name}.json")

@@ -185,6 +185,7 @@ class TestProfileSerialization(unittest.TestCase):
     raw = '{"host": "https://weird.example"}'
     restored = bk.profile_from_json(raw)
     self.assertIsNotNone(restored)
+    assert restored is not None
     self.assertEqual(restored.host, "https://weird.example")
 
   def test_malformed_returns_none(self):
@@ -257,6 +258,7 @@ class ProfileDictTest(unittest.TestCase):
                                     "whitelist": True, "route_files": False, "expiry_max_days": 30,
                                     "detected_at": 12.0})
     self.assertIsNotNone(profile)
+    assert profile is not None
     self.assertEqual(profile.host, "https://api.konik.ai")
     self.assertEqual(profile.auth, "query")
     self.assertEqual(profile.detected_at, 12.0)

@@ -17,7 +17,7 @@ class FakeParams(Params):
   def __init__(self, values: dict[str, bool] | None = None):
     self.values = dict(values or {})
 
-  def get_bool(self, key: str) -> bool:  # ty: ignore[invalid-method-override]  # test double
+  def get_bool(self, key: str) -> bool:  # ty: ignore[incompatible-method-override]  # test double
     return bool(self.values.get(key, False))
 
 
@@ -93,11 +93,17 @@ class TestSentryPredicates(unittest.TestCase):
     self.assertEqual(managed_processes["encoderd"].should_run, encoderd_run)
     self.assertEqual(managed_processes["camerad"].should_run, camerad_run)
     self.assertEqual(managed_processes["sensord"].should_run, sensord_run)
-    self.assertEqual(managed_processes["sentryd"].should_run, sentry_enabled)
-    self.assertEqual(managed_processes["sentryd"].module, "openpilot.sunnypilot.sentry.runtime")
-    self.assertTrue(managed_processes["sentryd"].restart_if_crash)
-    self.assertEqual(managed_processes["sentry_uploader"].should_run, sentry_enabled)
-    self.assertEqual(managed_processes["sentry_uploader"].module, "openpilot.sunnypilot.sentry.upload")
+    sentryd = managed_processes["sentryd"]
+    self.assertIsInstance(sentryd, process_config.PythonProcess)
+    assert isinstance(sentryd, process_config.PythonProcess)
+    self.assertEqual(sentryd.should_run, sentry_enabled)
+    self.assertEqual(sentryd.module, "openpilot.sunnypilot.sentry.runtime")
+    self.assertTrue(sentryd.restart_if_crash)
+    sentry_uploader = managed_processes["sentry_uploader"]
+    self.assertIsInstance(sentry_uploader, process_config.PythonProcess)
+    assert isinstance(sentry_uploader, process_config.PythonProcess)
+    self.assertEqual(sentry_uploader.should_run, sentry_enabled)
+    self.assertEqual(sentry_uploader.module, "openpilot.sunnypilot.sentry.upload")
     self.assertEqual(managed_processes["micd"].should_run, micd_run)
 
   def test_micd_run_onroad_and_sentry_enabled_offroad(self):
@@ -132,6 +138,7 @@ class TestSentryPredicates(unittest.TestCase):
       content = f.read()
     match = re.search(r'\{"SentryParked",\s*\{([^}]*)\}\}', content)
     self.assertIsNotNone(match)
+    assert match is not None
     self.assertIn("CLEAR_ON_MANAGER_START", match.group(1))
     self.assertIn("BOOL", match.group(1))
 

@@ -299,6 +299,7 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
         j++;
       }
     }
+  }
 
   pm->send("pandaStates", msg);
   return ignition_local;

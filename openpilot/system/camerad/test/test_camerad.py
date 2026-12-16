@@ -82,7 +82,15 @@ class TestCamerad(OpenpilotTestCase):
   def setUpClass(cls):
     super().setUpClass()
     # Panda generates camera FSIN, including the cabin camera's 25ms stagger.
-    panda_serials = check_panda_support(Panda.list())
+    # this fork's pandad exposes a single-Panda support check (multi-panda pandad)
+    panda_serials = []
+    for serial in Panda.list():
+      panda = Panda(serial)
+      try:
+        if check_panda_support(panda):
+          panda_serials.append(serial)
+      finally:
+        panda.close()
     assert len(panda_serials) == 1, "panda not ready for camera synchronization"
     flash_panda(panda_serials[0])  # flashes only when out of date, asserts it boots
     cls.logs, cls.images = _camera_session()

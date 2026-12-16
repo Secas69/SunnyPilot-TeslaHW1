@@ -8,7 +8,7 @@ class FakeParams(Params):
   def __init__(self, values: dict[str, bool]):
     self.values = values
 
-  def get_bool(self, key: str) -> bool:  # ty: ignore[invalid-method-override]  # test double
+  def get_bool(self, key: str) -> bool:  # ty: ignore[incompatible-method-override]  # test double
     return self.values.get(key, False)
 
 

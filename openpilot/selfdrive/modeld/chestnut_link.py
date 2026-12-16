@@ -57,7 +57,7 @@ class ChestnutUsb:
     if self._handle is None:
       self._connect()
     if self._handle is None:
-      raise usb1.USBErrorNoDevice
+      raise usb1.USBErrorNoDevice  # ty: ignore[missing-attribute]  # pyusb creates it dynamically
     try:
       return bytes(self._handle.controlRead(0xC0, request, value, 0, length, timeout=100))
     except usb1.USBError:
@@ -75,7 +75,7 @@ class ChestnutUsb:
     if self._handle is None:
       self._connect()
     if self._handle is None:
-      raise usb1.USBErrorNoDevice
+      raise usb1.USBErrorNoDevice  # ty: ignore[missing-attribute]  # pyusb creates it dynamically
     self._handle.controlWrite(0x40, 0xF3, 1, 0, b"", timeout=10000)
 
 
