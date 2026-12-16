@@ -15,6 +15,7 @@ import os
 import re
 from dataclasses import dataclass
 from collections.abc import Callable
+from typing import cast
 
 # loggerd builds the route name as "%08x--%s" with a 5 byte hex id (openpilot/system/loggerd/logger.cc),
 # so the second part is 10 hex characters: 0000000d--41757d063e--9
@@ -133,7 +134,7 @@ def list_segments(root: str, now: float | None = None, max_age_days: float | Non
       preserved=preserved,
     ))
 
-  segments.sort(key=lambda segment: segment_sort_key(segment.name), reverse=True)
+  segments.sort(key=lambda segment: cast(tuple[int, int, int], segment_sort_key(segment.name)), reverse=True)
   return segments
 
 
@@ -185,7 +186,7 @@ def select_segments(segments: list[Segment], scope: int) -> list[Segment]:
 # a typed value that means "no limit"
 LIMIT_OFF_WORDS = frozenset({"", "0", "off", "aus", "none", "no", "unlimited", "unbegrenzt"})
 # unit suffixes a user may type after the number
-LIMIT_SUFFIXES = ("gb", "gib", "mb/s", "mbps", "mb", "mbit/s", "d", "days", "tage", "t")
+LIMIT_SUFFIXES = ("gb", "gib", "mb/s", "mbps", "mb", "mbit/s", "d", "days", "tage", "t")  # codespell:ignore tage
 
 
 def parse_limit_value(text, maximum: int) -> int | None:

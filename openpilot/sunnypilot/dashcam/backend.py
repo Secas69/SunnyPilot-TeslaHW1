@@ -12,6 +12,7 @@ import time. The network session is always injected by the caller.
 """
 import json
 from dataclasses import asdict, dataclass
+from typing import TypeGuard
 from urllib.parse import urlsplit
 
 API_KONIK_HOST = "api.konik.ai"
@@ -112,7 +113,7 @@ def is_invalid_url(url: str) -> bool:
   return path.rstrip("/").rsplit("/", 1)[-1] == "Invalid"
 
 
-def _usable_url(value) -> bool:
+def _usable_url(value: object) -> TypeGuard[str]:
   if not isinstance(value, str):
     return False
   try:

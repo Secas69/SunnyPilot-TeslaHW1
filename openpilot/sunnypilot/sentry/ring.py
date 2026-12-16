@@ -7,6 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 import os
 import shutil
 import time
+from typing import cast
 
 from openpilot.sunnypilot.dashcam.selection import SEGMENT_RE, segment_sort_key
 
@@ -108,7 +109,7 @@ def iter_segments(root: str, *, listdir=os.listdir, isdir=os.path.isdir) -> list
       continue
     segments.append((name, match.group("route"), int(match.group("seg")), path))
 
-  segments.sort(key=lambda segment: segment_sort_key(segment[0]), reverse=True)
+  segments.sort(key=lambda segment: cast(tuple[int, int, int], segment_sort_key(segment[0])), reverse=True)
   return segments
 
 
@@ -238,7 +239,7 @@ def list_keep_segments(root: str, *, get_xattr=None, listdir=os.listdir,
                        isdir=os.path.isdir) -> list[tuple[str, str, int, str]]:
   segments = [segment for segment in iter_segments(root, listdir=listdir, isdir=isdir)
               if has_keep_marker(segment[3], get_xattr=get_xattr)]
-  segments.sort(key=lambda segment: segment_sort_key(segment[0]))
+  segments.sort(key=lambda segment: cast(tuple[int, int, int], segment_sort_key(segment[0])))
   return segments
 
 

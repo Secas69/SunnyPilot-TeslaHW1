@@ -1,13 +1,14 @@
 import unittest
 
+from openpilot.common.params import Params
 from openpilot.system.manager.process_config import dashcam_upload_enabled
 
 
-class FakeParams:
+class FakeParams(Params):
   def __init__(self, values: dict[str, bool]):
     self.values = values
 
-  def get_bool(self, key: str) -> bool:
+  def get_bool(self, key: str) -> bool:  # ty: ignore[invalid-method-override]  # test double
     return self.values.get(key, False)
 
 

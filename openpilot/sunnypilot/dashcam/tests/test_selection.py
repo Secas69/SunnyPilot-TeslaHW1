@@ -16,26 +16,38 @@ def _segment(name, route_id, index, path, preserved=False):
   return sel.Segment(name=name, route_id=route_id, index=index, path=path, preserved=preserved)
 
 
+def _segment_sort_key(name: str) -> tuple[int, int, int]:
+  key = sel.segment_sort_key(name)
+  assert key is not None
+  return key
+
+
+def _route_sort_key(name: str) -> tuple[int, int]:
+  key = sel.route_sort_key(name)
+  assert key is not None
+  return key
+
+
 class TestSortKeys(unittest.TestCase):
   def test_segment_sort_key_numeric_segment(self):
-    self.assertLess(sel.segment_sort_key("00000001--abcdef0123--9"),
-                    sel.segment_sort_key("00000001--abcdef0123--10"))
+    self.assertLess(_segment_sort_key("00000001--abcdef0123--9"),
+                    _segment_sort_key("00000001--abcdef0123--10"))
 
   def test_segment_sort_key_zero(self):
-    self.assertLess(sel.segment_sort_key("00000001--abcdef0123--0"),
-                    sel.segment_sort_key("00000001--abcdef0123--9"))
+    self.assertLess(_segment_sort_key("00000001--abcdef0123--0"),
+                    _segment_sort_key("00000001--abcdef0123--9"))
 
   def test_segment_sort_key_route_counter(self):
-    self.assertLess(sel.segment_sort_key("00000009--0000000000--0"),
-                    sel.segment_sort_key("0000000a--0000000000--0"))
+    self.assertLess(_segment_sort_key("00000009--0000000000--0"),
+                    _segment_sort_key("0000000a--0000000000--0"))
 
   def test_segment_sort_key_rejects_non_segments(self):
     for name in ("boot", "crash", "0000000d--41757d063e--x", "notaseg", "0000000d--41757d06"):
       self.assertIsNone(sel.segment_sort_key(name), msg=name)
 
   def test_route_sort_key(self):
-    self.assertLess(sel.route_sort_key("00000009--0000000000--5"),
-                    sel.route_sort_key("0000000a--0000000000--0"))
+    self.assertLess(_route_sort_key("00000009--0000000000--5"),
+                    _route_sort_key("0000000a--0000000000--0"))
     self.assertIsNone(sel.route_sort_key("boot"))
 
 

@@ -2,6 +2,7 @@
 
 import os
 import re
+import unittest
 
 PARAMS_KEYS_H = os.path.join(os.path.dirname(__file__), "..", "..", "..", "common", "params_keys.h")
 
@@ -26,11 +27,16 @@ def _read_keys() -> str:
     return f.read()
 
 
-def test_all_sentry_params_registered():
-  content = _read_keys()
-  for key, tokens in REQUIRED.items():
-    match = re.search(r'\{"' + re.escape(key) + r'",\s*\{([^}]*)\}\}', content)
-    assert match is not None, f"missing param {key}"
-    entry = match.group(1)
-    for token in tokens:
-      assert token in entry, f"{key} missing {token}: {entry}"
+class TestParamsKeys(unittest.TestCase):
+  def test_all_sentry_params_registered(self):
+    content = _read_keys()
+    for key, tokens in REQUIRED.items():
+      match = re.search(r'\{"' + re.escape(key) + r'",\s*\{([^}]*)\}\}', content)
+      self.assertIsNotNone(match, f"missing param {key}")
+      entry = match.group(1)
+      for token in tokens:
+        self.assertIn(token, entry, f"{key} missing {token}: {entry}")
+
+
+if __name__ == "__main__":
+  unittest.main()

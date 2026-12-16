@@ -5,6 +5,7 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 from collections.abc import Callable
+from typing import Literal
 
 from openpilot.common.params import Params
 from openpilot.system.ui.lib.application import gui_app
@@ -16,7 +17,7 @@ class InputDialogSP:
   def __init__(self, title: str, sub_title: str | None = None, current_text: str = "", param: str | None = None,
                callback: Callable[[DialogResult, str], None] | None = None,
                min_text_size: int = 0, password_mode: bool = False,
-               layout: str | None = None):
+               layout: Literal["lowercase", "uppercase", "numbers", "specials"] | None = None):
     self.callback = callback
     self.current_text = current_text
     self.keyboard = Keyboard(max_text_size=255, min_text_size=min_text_size, password_mode=password_mode)

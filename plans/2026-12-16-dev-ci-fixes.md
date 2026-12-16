@@ -34,31 +34,40 @@ fix the broken test harness of `sentry/tests/test_process_config.py`.
 
 ## Steps
 
-- [ ] Create this plan and commit it first (`plan: ...`).
-- [ ] Production code `ty`/codespell fixes (4 files above); add `assertIn` to `.codespellignore`.
-- [ ] Convert the 6 pytest modules to `unittest.TestCase` (`tmp_path` -> `tempfile.TemporaryDirectory`,
+- [x] Create this plan and commit it first (`plan: ...`).
+- [x] Production code `ty`/codespell fixes (4 files above); add `assertIn` to `.codespellignore`.
+- [x] Convert the 6 pytest modules to `unittest.TestCase` (`tmp_path` -> `tempfile.TemporaryDirectory`,
       `monkeypatch` -> `unittest.mock.patch` / `patch.dict`, `pytest.raises` -> `assertRaises`,
       `pytest.approx` -> `assertAlmostEqual`, `parametrize` -> `openpilot.common.parameterized.parameterized`,
       `caplog` -> `assertLogs`, `pytest.skip` -> `skipTest`, fixtures -> `setUp`/helpers).
-- [ ] Convert `sentry/tests/test_runtime.py` and `test_params_keys.py` to unittest; fix their `ty` findings
+- [x] Convert `sentry/tests/test_runtime.py` and `test_params_keys.py` to unittest; fix their `ty` findings
       (`FakeSubMaster.data: dict[str, Any]`, `read_heartbeat` `None` handling, `Uploader.params` assignment).
-- [ ] Fix `sentry/tests/test_process_config.py`: `setUp`/`tearDown` save and restore `process_config.PC`;
+- [x] Fix `sentry/tests/test_process_config.py`: `setUp`/`tearDown` save and restore `process_config.PC`;
       `test_pc_host_never_starts_sentry_processes` uses `patch.object(process_config, "PC", True)`;
       `FakeParams(Params)` in the sentry and dashcam `test_process_config.py`; non-None sort key helpers in
       `dashcam/tests/test_selection.py`.
-- [ ] Independent review rounds (deepseek-v4.1-flash and glm-5.3-flash), fix findings, re-review.
+- [x] Independent review rounds (deepseek-v4.1-flash and glm-5.3-flash), fix findings, re-review.
 - [ ] Commit, push `dev`, verify the GitHub Actions run (static analysis and unit tests green).
 
 ## Verification
 
-- [ ] Local lint: `uvx ruff==0.16.7 check openpilot --quiet`, `uvx ty==0.0.80 check openpilot`,
-      `uvx codespell==2.4.3 <files> --ignore-words=.codespellignore`.
-- [ ] Local test run where the Windows workstation can import the modules (the local partial venv cannot
-      import `openpilot.cereal`, so the sentry tests that pull it in cannot run locally); the GitHub Actions
-      run on `dev` is authoritative for the converted tests.
-- [ ] Privacy scan of the changed files: no personal data, no paths outside the repository.
-- [ ] Plan-match check: diff touches only the files listed in Scope.
-- [ ] Independent subagent review (reviewer, verdict):
+- [x] Local lint: `uvx ruff==0.16.7 check openpilot --quiet` exit 0; `uvx ty==0.0.80 check` on the changed files
+      "All checks passed" (a full-repo local ty run only shows 18 pre-existing Windows/openpilot-resolution
+      artifacts in unrelated files); `uvx codespell==2.4.3 openpilot/sunnypilot openpilot/system
+      --ignore-words=.codespellignore` clean.
+- [x] Local test run where the Windows workstation can import the modules: test_params_keys 1, test_policy 20,
+      test_ring 12 (2 xattr skips), test_runtime 10, test_status 7, test_storage 10, test_upload 28, dashcam
+      test_backend 31, test_selection 47 passed; sentry test_process_config / test_qlog_patch and dashcam
+      test_process_config / test_runtime cannot import on Windows (openpilot.cereal abort, fcntl missing) and
+      are verified by the GitHub Actions run on `dev`.
+- [x] Privacy scan of the changed files: no personal data, no paths outside the repository.
+- [x] Plan-match check: diff touches only the files listed in Scope.
+- [x] Independent subagent review round 1 (deepseek-v4.1-flash, glm-5.3-flash): no bugs. Applied nits: narrowed
+      the try/except in the test_ring uploader test so assertions run unconditionally, added the
+      `unittest.main()` guard to test_runtime.py and test_params_keys.py, moved the test_qlog_patch temp dir
+      into the single test that uses it. Accepted without change: `assertAlmostEqual` places=7 (float64 data),
+      opt-in `use_shm_root` helper, ty ignore comments, bare `assert` in untouched helpers.
+- [x] Independent subagent review round 2 (deepseek-v4.1-flash, glm-5.3-flash): APPROVED, no bugs.
 - [ ] GitHub Actions run on `dev`: `static analysis` and `unit tests` green.
 
 ## Status

@@ -6,17 +6,18 @@ import unittest
 from unittest.mock import patch
 
 import openpilot.system.manager.process_config as process_config
+from openpilot.common.params import Params
 from openpilot.system.manager.process_config import (
   camerad_run, encoderd_run, loggerd_run, managed_processes, micd_run, sentry_enabled,
   sentry_recording, sensord_run,
 )
 
 
-class FakeParams:
+class FakeParams(Params):
   def __init__(self, values: dict[str, bool] | None = None):
     self.values = dict(values or {})
 
-  def get_bool(self, key: str) -> bool:
+  def get_bool(self, key: str) -> bool:  # ty: ignore[invalid-method-override]  # test double
     return bool(self.values.get(key, False))
 
 
@@ -26,8 +27,12 @@ class FakeCP:
 
 
 class TestSentryPredicates(unittest.TestCase):
-  def setup_method(self, method=None):
+  def setUp(self):
+    self._original_pc = process_config.PC
     process_config.PC = False
+
+  def tearDown(self):
+    process_config.PC = self._original_pc
 
   def test_sentry_recording_only_offroad_and_enabled(self):
     self.assertTrue(sentry_recording(False, FakeParams({"SentryEnabled": True}), FakeCP()))
@@ -59,16 +64,13 @@ class TestSentryPredicates(unittest.TestCase):
     self.assertFalse(loggerd_run(False, params, FakeCP()))
 
   def test_pc_host_never_starts_sentry_processes(self):
-    process_config.PC = True
-    try:
+    with patch.object(process_config, "PC", True):
       params = FakeParams({"SentryEnabled": True})
       self.assertFalse(sentry_recording(False, params, FakeCP()))
       self.assertFalse(sentry_enabled(False, params, FakeCP()))
       self.assertFalse(encoderd_run(False, params, FakeCP()))
       self.assertFalse(camerad_run(False, params, FakeCP()))
       self.assertFalse(micd_run(False, params, FakeCP()))
-    finally:
-      process_config.PC = False
 
   def test_encoderd_runs_onroad_or_with_sentry(self):
     self.assertTrue(encoderd_run(True, FakeParams(), FakeCP()))
