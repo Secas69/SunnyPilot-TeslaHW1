@@ -19,24 +19,24 @@ task writes its own plan file.
 
 ## Steps
 
-- [ ] Create this plan and commit it first (`plan: ...`).
-- [ ] Update `AGENTS.md`: include plan files in the no-personal-data rule and add "never edit or delete a
+- [x] Create this plan and commit it first (`plan: ...`).
+- [x] Update `AGENTS.md`: include plan files in the no-personal-data rule and add "never edit or delete a
       plan written by someone else; each task writes its own plan file".
-- [ ] Update `plans/README.md`: ownership and privacy rule.
-- [ ] Independent subagent review (privacy, wording, consistency), fix findings, re-review.
-- [ ] Check the diff against this plan, mark the checklist, commit (`docs: ...`).
-- [ ] Apply both commits to `master`, push `dev` and `master`.
+- [x] Update `plans/README.md`: ownership and privacy rule.
+- [x] Independent subagent review (privacy, wording, consistency), fix findings, re-review.
+- [x] Check the diff against this plan, mark the checklist, commit (`docs: ...`).
+- [x] Apply both commits to `master`, push `dev` and `master`.
 
 ## Verification
 
-- [ ] `git diff` touches only the files listed in Scope.
-- [ ] Privacy scan of changed files: no personal data, local paths, names, emails, tokens, IDs.
-- [ ] Wording consistent with the existing Hard rules.
-- [ ] Tests/lint: not applicable (documentation only).
-- [ ] Plan-match check: pending
-- [ ] Independent subagent review: pending
+- [x] `git diff` touches only the files listed in Scope.
+- [x] Privacy scan of changed files: no personal data, local paths, names, emails, tokens, IDs.
+- [x] Wording consistent with the existing Hard rules.
+- [x] Tests/lint: not applicable (documentation only).
+- [x] Plan-match check: diff matches scope (AGENTS.md, plans/README.md)
+- [x] Independent subagent review: APPROVED (deepseek-v4.1-flash, no findings)
 
 ## Status
 
-- [ ] in progress
-- [ ] done
+- [x] in progress
+- [x] done

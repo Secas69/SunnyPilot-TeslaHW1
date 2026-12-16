@@ -36,9 +36,9 @@ overrides these rules; everything else here applies on both branches (`master` a
 
 ### 1. Never commit personal data or paths outside the repository
 
-- No personal data in code, comments, docs, tests, fixtures, commit messages, branch names or PRs: no real
-  names, private email addresses, phone numbers, addresses, GPS/location data, device serials or dongle
-  IDs, route IDs from real drives, tokens, API keys, passwords or other credentials.
+- No personal data in code, comments, docs, plans, tests, fixtures, commit messages, branch names or PRs:
+  no real names, private email addresses, phone numbers, addresses, GPS/location data, device serials or
+  dongle IDs, route IDs from real drives, tokens, API keys, passwords or other credentials.
 - No paths outside this repository: no absolute paths from a local machine (drive letters, home
   directories, workspace or scratch directories), no temp files or downloaded archives. Use repo-relative
   paths or placeholders such as `<device-ip>` and `/data`.
@@ -57,6 +57,10 @@ overrides these rules; everything else here applies on both branches (`master` a
   template in [`plans/README.md`](plans/README.md): goal, scope, steps, verification, status.
 - Commit the plan before implementing (`plan: <topic>`). A plan-only commit contains no code and needs no
   code review.
+- Plans follow the same privacy rule as commits: no personal data and no paths outside the repository
+  (see rule 1).
+- Never edit or delete a plan written by someone else - another agent, another task or a human. Each task
+  writes its own plan file; only the author of that plan updates it.
 - Update the plan checklist and status as work lands. If the work has to differ from the plan, update the
   plan first and state why.
 

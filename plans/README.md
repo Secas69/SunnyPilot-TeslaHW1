@@ -9,6 +9,11 @@ change. The binding rules are in [`AGENTS.md`](../AGENTS.md).
 
 One plan per task. Keep the file after the work is done and update its status instead of deleting it.
 
+- Plans belong to their task: never edit or delete a plan written by another task, agent or human - create
+a new plan file instead.
+- Plans follow the repository privacy rule: no personal data and no paths outside the repository (see
+[`AGENTS.md`](../AGENTS.md), hard rule 1).
+
 ## What a plan contains
 
 1. **Goal** - what should be different when the task is done.
