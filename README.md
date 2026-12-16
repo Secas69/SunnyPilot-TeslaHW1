@@ -107,8 +107,9 @@ be a source base).
   files of finished segments to the configured openpilot backend under the user's own limits.
 - **Sentry Mode (`dev`):** parked continuous recording, event segment marking and cloud upload.
 - **More `dev` work:** the camera sign reader models and the driver monitoring model vendored as plain blobs,
-  CI tests (unit tests, safety-param check, macOS build skipped outside commaai/openpilot), and 14 car ports
-  (HKG, Honda/Acura, GM/Ford) plus a firmware fingerprint batch in opendbc `hw1`.
+  CI checks (static analysis, unit tests, opendbc angle steering and Tesla safety tests, cereal schema
+  against upstream), and 14 car ports (HKG, Honda/Acura, GM/Ford) plus a firmware fingerprint batch in
+  opendbc `hw1`.
 
 **How it works.**
 - **Install (`master`):** comma UI custom URL `Secas69/master`, or SSH shallow clone of `master`, `op setup`,

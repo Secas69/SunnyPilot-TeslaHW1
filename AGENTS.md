@@ -117,10 +117,12 @@ overrides these rules; everything else here applies on both branches (`master` a
   `tools/test_runner.py openpilot/path/to/tests/` or `tools/test_runner.py -k <pattern>`.
 - Build: `scons` on a dev machine, `op setup` then `op build` on a comma device.
 - Safety tests (e.g. Tesla, BYD, Nissan, PSA) are host-side unittest suites in
-  `opendbc_repo/opendbc/safety/tests/` (`python -m unittest discover -s .`, wrapper `test.sh`); they are not
-  part of this repo's CI.
-- CI is `.github/workflows/tests.yaml` (lint, unit tests, stripped build, dirty check; the macOS build only
-  runs in `commaai/openpilot`).
+  `opendbc_repo/opendbc/safety/tests/` (`python -m unittest discover -s .`, wrapper `test.sh`); CI runs the
+  Tesla suite.
+- CI is `.github/workflows/tests.yaml` (static analysis, unit tests, opendbc tests: angle steering and Tesla
+  safety; on `master` only the Tesla safety suite until the opendbc pin is bumped) and
+  `.github/workflows/cereal_validation.yaml` (cereal schema against upstream). Pushes and pull requests that
+  only touch `**.md`, `docs/**` or `plans/**` run no workflow.
 - Dependency budget: `scripts/lint/check_dependencies.py` allows 95 dependencies; raising it requires an
   explicit justification in that file.
 - Do not add dependencies casually; prefer the standard library and existing packages.

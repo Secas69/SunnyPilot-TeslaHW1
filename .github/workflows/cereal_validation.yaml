@@ -4,19 +4,20 @@ on:
   push:
     branches:
       - master
+      - dev
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'plans/**'
   pull_request:
-    paths:
-      - 'openpilot/cereal/**'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'plans/**'
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      run_number:
-        default: '1'
-        required: true
-        type: string
 
 concurrency:
-  group: cereal-validation-ci-run-${{ inputs.run_number }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.run_id || github.head_ref || github.ref }}-${{ github.workflow }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -26,9 +27,10 @@ jobs:
   validate_cereal_with_upstream:
     name: Validate cereal with Upstream
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout sunnypilot cereal
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             openpilot/cereal
@@ -50,7 +52,7 @@ jobs:
           echo "import_args=$SP_IMPORT_ARGS" >> "$GITHUB_OUTPUT"
 
       - name: Checkout upstream openpilot
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: 'commaai/openpilot'
           path: upstream_openpilot
