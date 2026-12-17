@@ -17,16 +17,18 @@ import json
 import os
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 import requests
 from requests.exceptions import RequestException
 
+from openpilot.cereal import custom
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.file_chunker import get_chunk_name, get_manifest_path
-from openpilot.sunnypilot.models.helpers import _verify_file
+from openpilot.sunnypilot.models.helpers import _verify_file, get_active_model_runner
 
 # The venv baked into AGNOS for -prebuilt deploys; launch_chffrplus.sh falls back to it when a
 # checkout carries no .venv of its own, so a candidate with neither is the only unstartable case.
@@ -103,11 +105,19 @@ def _download_artifact(artifact: dict, dest_path: Path) -> None:
       return
     resp = requests.get(uri["url"], stream=True, timeout=(30, 30))
     resp.raise_for_status()
-    with open(dest_path, "wb") as f:
-      for data in resp.iter_content(chunk_size=8 * 1024 * 1024):
-        f.write(data)
-    if not _verify_file(str(dest_path), uri["sha256"]):
-      raise ModelProvisioningError(f"sha256 mismatch after download: {dest_path}")
+    # Write beside the destination and replace atomically: a failed transfer or hash mismatch must
+    # never leave a truncated plain pkl that the next load (or next update's presence check) trusts.
+    tmp_path = dest_path.with_name(f".{dest_path.name}.download.tmp")
+    try:
+      tmp_path.unlink(missing_ok=True)
+      with open(tmp_path, "wb") as f:
+        for data in resp.iter_content(chunk_size=8 * 1024 * 1024):
+          f.write(data)
+      if not _verify_file(str(tmp_path), uri["sha256"]):
+        raise ModelProvisioningError(f"sha256 mismatch after download: {dest_path}")
+      os.replace(tmp_path, dest_path)
+    finally:
+      tmp_path.unlink(missing_ok=True)
 
 
 def _tinygrad_commit(checkout_dir: str) -> str:
@@ -173,14 +183,30 @@ def _try_load(checkout_dir: str, pkl_path: Path, loader_snippet: str) -> str:
     return "failed"
 
 
+def _build_time_key(bundle: dict) -> float:
+  value = bundle.get("build_time")
+  if isinstance(value, (int, float)):
+    return float(value)
+  if isinstance(value, str) and value:
+    try:
+      return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+      pass
+  return 0.0
+
+
 def _bundle_for_tinygrad(manifest: dict, tinygrad_ref: str) -> dict | None:
-  """The manifest carries one bundle per tinygrad pin its artifacts were compiled with; only the
-  one compiled for this checkout's pin can be loaded by it. A bundle without its own tinygrad_ref
+  """The manifest carries bundles for each tinygrad pin its artifacts were compiled with; only a
+  bundle for this checkout's pin can be loaded by it. Several default models can share one pin
+  (e.g. CD210 and Scarab), so pick the newest by build_time. A bundle without its own tinygrad_ref
   inherits the manifest's top-level one."""
-  for bundle in manifest.get("bundles") or []:
-    if (bundle.get("tinygrad_ref") or manifest.get("tinygrad_ref")) == tinygrad_ref:
-      return bundle
-  return None
+  matching = [bundle for bundle in manifest.get("bundles") or []
+              if (bundle.get("tinygrad_ref") or manifest.get("tinygrad_ref")) == tinygrad_ref]
+  return max(matching, key=_build_time_key) if matching else None
+
+
+def _stock_runner_active() -> bool:
+  return get_active_model_runner(Params()) == custom.ModelManagerSP.Runner.stock
 
 
 def _dm_warps_present(pkl_dir: Path) -> bool:
@@ -196,12 +222,51 @@ def _dm_available(path: Path | None) -> bool:
   return path is not None and _exists_chunked(path) and _dm_warps_present(path.parent)
 
 
-def _check_dm_failure(message: str, kind: str, running_dm_available: bool) -> None:
-  """Driver monitoring must never block a software update - except when this candidate would take
-  a car that can engage today and leave it unable to, which is worse than not updating at all."""
-  if kind != "dm" or running_dm_available:
+def _check_refresh_failure(message: str, kind: str, running_model_available: bool) -> None:
+  """A model that cannot be made loadable may fail the update only when the running install
+  already carried one of that kind: replacing a working checkout with one that loses the model is
+  worse than not updating. A bundle-runner install that never had the stock driving model must not
+  be blocked over its optional provisioning; driver monitoring is still always provisioned, because
+  process_config runs dmonitoringmodeld on every device."""
+  if running_model_available:
     raise ModelProvisioningError(message)
-  cloudlog.error(message + "; driver monitoring stays unavailable")
+  if kind == "dm":
+    cloudlog.error(message + "; driver monitoring stays unavailable")
+  else:
+    cloudlog.warning(message + "; the stock driving model stays unavailable on this install")
+
+
+def _refresh_static_model(kind: str, checkout_dir: str, pkl_path: Path, loader: str) -> str:
+  """Fetch, install and verify the default bundle of `kind` compiled for this checkout's tinygrad
+  pin. Returns the _try_load() outcome after the download ("ok" or "hardware_unavailable")."""
+  tinygrad_ref = _tinygrad_commit(checkout_dir)
+  manifest = _fetch_manifest(kind)
+  bundle = _bundle_for_tinygrad(manifest, tinygrad_ref)
+  if bundle is None:
+    raise ModelProvisioningError(f"no '{kind}' default-model bundle is compiled for this checkout's " +
+                                 f"tinygrad_repo pin {tinygrad_ref[:12]}")
+  cloudlog.warning(f"{pkl_path} missing/incompatible; installing the '{kind}' bundle compiled for this tinygrad pin")
+  _download_artifact(bundle["models"][0]["artifact"], pkl_path)
+  result = _try_load(checkout_dir, pkl_path, loader)
+  if result not in ("ok", "hardware_unavailable"):
+    raise ModelProvisioningError(f"freshly-downloaded {pkl_path} still fails to load")
+  if kind == "dm" and not _dm_warps_present(pkl_path.parent):
+    raise ModelProvisioningError(f"{pkl_path.parent} lacks the dm warp models dmonitoringmodeld opens")
+  return result
+
+
+def ensure_stock_model(checkout_dir: str | None = None) -> str:
+  """Make the stock modeld's legacy small driving model usable for this checkout's tinygrad pin.
+  Returns "ok" when it already loads, "refreshed" when the default 'small' bundle was installed,
+  or the _try_load() outcome. Raises ModelProvisioningError when it cannot be made loadable."""
+  from openpilot.selfdrive.modeld.helpers import modeld_pkl_path
+  checkout_dir = checkout_dir or BASEDIR
+  pkl_path = Path(checkout_dir) / "openpilot/selfdrive/modeld/models" / Path(modeld_pkl_path(False)).name
+  result = _try_load(checkout_dir, pkl_path, _LOAD_DRIVING)
+  if result in ("ok", "hardware_unavailable"):
+    return result
+  result = _refresh_static_model("small", checkout_dir, pkl_path, _LOAD_DRIVING)
+  return "refreshed" if result == "ok" else result
 
 
 def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) -> None:
@@ -211,17 +276,19 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
 
   On success, records a per-source outcome ("ok" = was already fine, "refreshed" =
   had to be re-fetched, "hardware_unavailable" = chestnut not linked, so unverified
-  either way, "unused" = the running checkout doesn't carry this artifact at all,
-  "unavailable" = no bundle for this tinygrad pin exists) to the
+  either way, "unavailable" = no bundle for this tinygrad pin exists or the optional
+  stock driving model could not be provisioned) to the
   ModelStaticProvisioningStatus param, purely so pitstop can show a "your default model
   was auto-repaired after the last update" transparency note. Only written on success - a
   raised exception means this candidate never becomes the running checkout, so there is
-  nothing true to report yet. A failed or absent driving model only ever fails the update
-  when the currently running checkout uses it: an artifact this install never had can't have
-  been broken by the update, and blocking every update over one (e.g. legacy pkls on a
-  bundle-runner device) is what turned a missing file into an unupdatable car. The driver
-  monitoring model is always provisioned, because process_config runs dmonitoringmodeld on
-  every device and its absence is what stops the car from engaging."""
+  nothing true to report yet. A failed or absent model only ever fails the update when
+  the currently running checkout carried one of that kind: an artifact this install never
+  had can't have been broken by the update, and blocking every update over one (e.g.
+  legacy pkls on a bundle-runner device) is what turned a missing file into an unupdatable
+  car. The stock driving model and the driver monitoring model are still provisioned
+  whenever they are missing or incompatible, because the stock runner (including Blendful
+  with the Default model) loads the driving pkl and process_config runs dmonitoringmodeld
+  on every device."""
   from openpilot.selfdrive.modeld.helpers import modeld_pkl_path
   pkl_dir = Path(checkout_dir) / "openpilot/selfdrive/modeld/models"
 
@@ -233,13 +300,21 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
     raise ModelProvisioningError(f"{python} missing after sync_venv() and no {SHARED_VENV_PYTHON} either; " +
                                  "refusing to finalize an unstartable candidate")
 
-  targets = [(Path(modeld_pkl_path(False)).name, _LOAD_DRIVING, "small"),
+  small_fname = Path(modeld_pkl_path(False)).name
+  targets = [(small_fname, _LOAD_DRIVING, "small"),
              ("dmonitoring_model_tinygrad.pkl", _LOAD_DM, "dm")]
   if chestnut:
     targets.append((Path(modeld_pkl_path(True)).name, _LOAD_DRIVING_BIG, "big"))
 
   outcomes: dict[str, str] = {}
   running_dm_available = _dm_available(_running_model_path(checkout_dir, pkl_dir / "dmonitoring_model_tinygrad.pkl"))
+  running_small_path = _running_model_path(checkout_dir, pkl_dir / small_fname)
+  # None (artifact path not under checkout_dir) deliberately fails closed: an unexpected layout
+  # must never be treated as a bundle-runner install that never had the model. The static small
+  # driving model is only used by the stock runner; a bundle-runner install that merely keeps it
+  # available for the Default fallback must never be blocked over a refresh failure.
+  running_small_required = running_small_path is None or (
+    _exists_chunked(running_small_path) and _stock_runner_active())
 
   for fname, loader, kind in targets:
     pkl_path = pkl_dir / fname
@@ -247,7 +322,7 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
     usable = result in ("ok", "hardware_unavailable")
     if usable and kind == "dm" and not _dm_warps_present(pkl_dir):
       # the model loads, but dmonitoringmodeld opens its warps right after and would die there
-      _check_dm_failure(f"{pkl_dir} lacks the dm warp models dmonitoringmodeld opens", kind, running_dm_available)
+      _check_refresh_failure(f"{pkl_dir} lacks the dm warp models dmonitoringmodeld opens", kind, running_dm_available)
       outcomes[kind] = "unavailable"
       continue
     if usable:
@@ -264,40 +339,14 @@ def verify_and_refresh_static_models(checkout_dir: str, chestnut: bool = False) 
       outcomes[kind] = "failed"
       continue
 
-    if kind != "dm":
-      # An artifact the running install never had can't have been broken by this update (the
-      # legacy driving pkl is unused, and unbuilt, on a bundle-runner device). dmonitoringmodeld
-      # is different: process_config enables it on every device, so a missing dm model is not an
-      # "unused" artifact - it is why the car cannot engage, and it gets provisioned below.
-      running_path = _running_model_path(checkout_dir, pkl_path)
-      # None (artifact path not under checkout_dir) deliberately fails closed: it falls through
-      # to the repair path below instead of being treated as "absent", so an unexpected layout
-      # can only ever block the update, never silently skip a model the car needs.
-      if running_path is not None and not _exists_chunked(running_path):
-        cloudlog.info(f"{pkl_path}: unusable and no {fname} in the running checkout either; not an update regression, skipping")
-        outcomes[kind] = "unused"
-        continue
-
     try:
-      tinygrad_ref = _tinygrad_commit(checkout_dir)
-      manifest = _fetch_manifest(kind)
-      bundle = _bundle_for_tinygrad(manifest, tinygrad_ref)
-      if bundle is None:
-        raise ModelProvisioningError(f"no '{kind}' default-model bundle is compiled for this checkout's " +
-                                     f"tinygrad_repo pin {tinygrad_ref[:12]}")
-      cloudlog.warning(f"{pkl_path} missing/incompatible; installing the '{kind}' bundle compiled for this tinygrad pin")
-      _download_artifact(bundle["models"][0]["artifact"], pkl_path)
-      result = _try_load(checkout_dir, pkl_path, loader)
-      if result == "failed":
-        raise ModelProvisioningError(f"freshly-downloaded {pkl_path} still fails to load")
-      if kind == "dm" and not _dm_warps_present(pkl_dir):
-        raise ModelProvisioningError(f"{pkl_dir} lacks the dm warp models dmonitoringmodeld opens")
+      result = _refresh_static_model(kind, checkout_dir, pkl_path, loader)
     except (ModelProvisioningError, RequestException, OSError, KeyError, IndexError, TypeError, AttributeError,
             subprocess.CalledProcessError) as e:
-      # a manifest/download/schema hiccup must not escape the dm policy; for the driving model it
-      # still fails the update, which is what _check_dm_failure raises for non-dm kinds
+      # a manifest/download/schema hiccup must not escape the policy above
       message = str(e) if isinstance(e, ModelProvisioningError) else f"{type(e).__name__}: {e}"
-      _check_dm_failure(message, kind, running_dm_available)
+      running_available = running_dm_available if kind == "dm" else running_small_required
+      _check_refresh_failure(message, kind, running_available)
       outcomes[kind] = "unavailable"
       continue
     outcomes[kind] = "refreshed" if result == "ok" else result

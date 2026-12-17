@@ -78,7 +78,9 @@ be a source base).
   CC BY-NC-SA 4.0 non-commercial, see
   `openpilot/sunnypilot/speed_limit_reader/assets/models/NOTICE.md`).
 - **Models (`dev`):** the sign-reader ONNX files and the driver monitoring model are vendored as plain blobs
-  (this repo's LFS download endpoint is a read-only mirror).
+  (this repo's LFS download endpoint is a read-only mirror); the stock runner's static driving model is
+  provisioned from the public defaults manifest for the checkout's tinygrad pin whenever it is missing or
+  incompatible.
 - **Upstream pins:** sunnypilot `master` is synced at `6732fcc52` and sunnypilot/opendbc `master` at
   `b928e4a2c` (both 2026-11-25); the tracked xnor-tech pins (openpilot `xnor-dev`, opendbc and panda
   `master-xnor`) and the HW1 commits to keep are listed in `imports_to_maintain.md`.
@@ -94,8 +96,9 @@ be a source base).
 - **Multi-panda / USB-panda:** ported xnor's stack (one pandad instance per connected panda, USB transport
   for external pandas).
 - **Fixes:** updater candidate venv provisioning and swap fixes, update connectivity start-gate opt-out,
-  driver monitoring model restore, Sunnylink UI restart after a settings restore, metric toggle on by default,
-  realtime survives an offline AGNOS core, chestnut model load hardening.
+  driver monitoring model restore and refresh after the 1.0 tinygrad bump, stock driving model provisioning
+  for the Default runner (including Blendful with Default), Sunnylink UI restart after a settings restore,
+  metric toggle on by default, realtime survives an offline AGNOS core, chestnut model load hardening.
 - **Speed Limit Controller (`dev`):** ported FrogPilot's speed limit controller behind **Settings -> Cruise ->
   Enable FrogPilot Speed Limit Controller Logic** (off by default, own **Speed Limit Control** panel next to
   Cruise, persistent parameters). Not implemented: FrogPilot's Speed Limit Filler.

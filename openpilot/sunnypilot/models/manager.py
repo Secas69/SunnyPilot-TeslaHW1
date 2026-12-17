@@ -14,6 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
+from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
@@ -21,8 +22,10 @@ from openpilot.common.hardware.hw import Paths
 
 from openpilot.cereal import messaging, custom
 from openpilot.sunnypilot.models.fetcher import ModelFetcher
-from openpilot.sunnypilot.models.helpers import (ACTIVE_BUNDLE_KEYS, get_active_bundle, get_selected_bundle,
-                                                  resolve_bundle_by_ref, validate_active_bundles, verify_file)
+from openpilot.sunnypilot.models.helpers import (ACTIVE_BUNDLE_KEYS, get_active_bundle, get_active_model_runner,
+                                                  get_selected_bundle, resolve_bundle_by_ref, validate_active_bundles,
+                                                  verify_file)
+from openpilot.sunnypilot.models.static_provisioning import ensure_stock_model
 
 # (connect, read) seconds. read is per-request inactivity, not a total cap
 DOWNLOAD_TIMEOUT = (30, 30)
@@ -36,6 +39,7 @@ RETRY_BACKOFF = 2.0  # seconds, doubling: waits 2, 4 then 8 s between the four t
 RETRY_POLL = 0.25  # how often a backoff checks for a cancel
 TRANSIENT_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 REPORT_INTERVAL = 0.5  # seconds between progress publications
+STOCK_MODEL_RETRY_SECONDS = 300  # wait between failed stock-driving-model provisioning attempts
 # byte ranges count encoded bytes but iter_content yields decoded ones, so ask for an unencoded body
 NO_COMPRESSION = {"Accept-Encoding": "identity"}
 SPEED_SMOOTHING = 0.7  # weight of the previous speed sample in the published speed
@@ -191,6 +195,8 @@ class ModelManagerSP:
     self._block_size = 128 * 1000  # 128 KB network read blocks
     self._download_start_times: dict[str, float] = {}  # Track start time per model
     self._download_ref: bytes | str | None = None
+    self._stock_model_ready = False
+    self._stock_model_retry_at = 0.0
 
   def _download_interrupted(self) -> bool:
     # only removal cancels: a different ref is a queued selection that
@@ -457,6 +463,29 @@ class ModelManagerSP:
       finally:
         self._release_download_ref()
 
+  def _maybe_provision_stock_model(self) -> None:
+    """Stock modeld loads the static small driving model, which a bundle-runner install never had.
+    While offroad, make it available for the current tinygrad pin when the stock runner is active,
+    so the Default model and Blendful with Default start instead of failing with a missing pkl."""
+    if self._stock_model_ready or time.monotonic() < self._stock_model_retry_at:
+      return
+    if get_active_model_runner(self.params) != custom.ModelManagerSP.Runner.stock:
+      return
+    if self.params.get("ModelManager_DownloadRef") is not None:
+      return
+    try:
+      outcome = ensure_stock_model(BASEDIR)
+    except Exception as e:
+      cloudlog.warning(f"stock driving model provisioning failed: {type(e).__name__}: {e}")
+      self._stock_model_retry_at = time.monotonic() + STOCK_MODEL_RETRY_SECONDS
+      return
+    if outcome not in ("ok", "refreshed"):
+      cloudlog.warning(f"stock driving model provisioning inconclusive: {outcome}")
+      self._stock_model_retry_at = time.monotonic() + STOCK_MODEL_RETRY_SECONDS
+      return
+    cloudlog.info(f"stock driving model ready: {outcome}")
+    self._stock_model_ready = True
+
   def main_thread(self) -> None:
     """Main thread for model management"""
     rk = Ratekeeper(1, print_delay_threshold=None)
@@ -475,6 +504,7 @@ class ModelManagerSP:
             from openpilot.sunnypilot.models.model_name import DEFAULT_MODEL_REF
             self.params.put("ModelManager_DownloadRef", DEFAULT_MODEL_REF)
 
+        self._maybe_provision_stock_model()
         self._process_download_requests()
 
         if self.params.get("ModelManager_ClearCache"):
