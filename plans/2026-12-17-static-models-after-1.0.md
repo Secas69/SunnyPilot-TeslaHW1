@@ -50,8 +50,8 @@ After the openpilot 1.0 update (tinygrad_repo pin `8ece463716190a5ccc93d6a0f3894
 - [x] Run lint and unit tests.
 - [x] Independent review by both subagents (`deepseek-v4.1-flash` and `glm-5.3-flash`); fix findings and
       re-review until both report no bugs.
-- [ ] Plan-match and privacy check, commit the code, push `dev`.
-- [ ] Update the device at `<device-ip>` through the normal updater and verify: new commit installed,
+- [x] Plan-match and privacy check, commit the code, push `dev` (code commit `a17aa2458`).
+- [x] Update the device at `<device-ip>` through the normal updater and verify: new commit installed,
       both static models load with the current tinygrad pin, offroad processes stable, stock `modeld`
       and `dmonitoringmodeld` start without crashing.
 
@@ -73,9 +73,16 @@ After the openpilot 1.0 update (tinygrad_repo pin `8ece463716190a5ccc93d6a0f3894
       Round 2: `deepseek-v4.1-flash` NO BUGS; `glm-5.3-flash` NO BUGS. Non-blocking notes: the stock
       small driving warps are build artifacts (present on built devices; the defaults manifest carries no
       warps to provision), and naive ISO build_time values would use local time (manifest uses Z/offset).
-- [ ] Device:
+- [x] Device: triggered the normal updater on `<device-ip>`; the running old updater finalized `a17aa2458`
+      with outcomes `{"small": "unused", "dm": "ok"}`, then installed and rebooted. After the swap the
+      new models manager provisioned the Scarab stock driving model on boot (log: `stock driving model
+      ready: refreshed`). Verified `driving_tinygrad.pkl` sha256 `6345693a...` (79749232 bytes) and
+      `dmonitoring_model_tinygrad.pkl` sha256 `4fee69e4...`; `ensure_stock_model()` returns `ok`,
+      `_try_load(..., _LOAD_DM)` returns `ok`, and the real `modeld.ModelState(1928, 1208, False)` and
+      `dmonitoringmodeld.ModelState(1928, 1208)` constructors complete without crashing. Manager state
+      shows no process that should run as not running; onroad drive remains to be observed on the next drive.
 
 ## Status
 
-- [x] in progress
-- [ ] done
+- [ ] in progress
+- [x] done (onroad drive check pending the next drive)
